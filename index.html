@@ -118,7 +118,7 @@
          面板宽度按 #47 几何清单逐面板重定(商店 276→336,其余同边厚补偿 +60)。
          标题条 = 内嵌木牌(panelInset_brown fill,见 .panel-head),不再通栏负外边距;
          border-image 不吃 border-radius,圆角由素材自带(radius 置 0) */
-      #mode-panel, #shop-panel, #backpack-panel, #storage-panel, #collection-panel, #order-panel {
+      #mode-panel, #shop-panel, #backpack-panel, #storage-panel, #collection-panel, #order-panel, #net-panel {
         pointer-events: auto; position: absolute; top: 60px; right: 16px;
         overflow: hidden;
         background: var(--ui-surface);
@@ -247,6 +247,37 @@
       }
       #order-feedback { margin-top: 8px; opacity: .95; }
       #order-feedback[hidden] { display: none; }
+      /* 联机面板(票 #71,spec §3.2–§3.3):壳走面板族公共选择器,无新令牌;
+         动作行沿 .mode-item 同族(素材面/两态自动生效);配对码 textarea 走行面
+         九宫格 + 等宽断行(码体量 ~1–2KB),复制钮短闪「已复制」作反馈 */
+      #net-panel { width: 304px; }
+      #net-panel[hidden] { display: none; }
+      #net-actions { margin-top: 10px; display: grid; gap: 6px; }
+      #net-wifi-hint { margin-top: 10px; opacity: .7; }
+      .net-step { margin-top: 10px; display: grid; gap: 6px; }
+      #net-panel textarea {
+        width: 100%; font: inherit; font-size: 12px; color: var(--ui-text);
+        background: transparent; resize: none;
+        word-break: break-all; line-height: 1.5;
+        border: 7px solid var(--ui-border-soft); border-image-source: var(--ui-img-row);
+        border-image-slice: 8 fill; border-radius: var(--ui-radius-row);
+      }
+      #net-connect-row { display: flex; align-items: center; gap: 8px; }
+      /* 面板内动作钮沿行内小钮族(#48 米钮深字):.pill 的画布面字色(暖米白)
+         在米纸面板内里上不可读,故复制/连接/返回/结束联机换米钮 + 深字,
+         悬停换 pressed 源(与 .shop-item .shop-buy 同族) */
+      #net-panel .net-soft {
+        padding: 0 10px; min-height: 24px; white-space: nowrap;
+        color: var(--ui-text); background: transparent;
+        border-width: 5px; border-image-source: var(--ui-img-button-soft);
+      }
+      #net-panel .net-soft:hover:enabled { border-image-source: var(--ui-img-button-soft-pressed); }
+      #net-status { opacity: .9; }
+      #net-peer-line { margin-top: 2px; }
+      #net-echo { margin-top: 8px; white-space: pre-line; opacity: .85; }
+      #net-end { margin-top: 10px; }
+      #net-error { margin-top: 8px; opacity: .95; }
+      #net-error[hidden] { display: none; }
       #collection-progress { font-size: 24px; font-weight: normal; color: var(--ui-canvas-accent); }
       #collection-close { margin-left: auto; }
       #collection-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
@@ -324,6 +355,9 @@
         <button id="mode-entry" type="button" class="pill">模式</button>
         <!-- 背包入口(票 #40,spec §2.4 顶栏保留清单新增):pill 入口、无快捷键;渔获区 + 收藏品区总览 -->
         <button id="backpack-entry" type="button" class="pill">背包</button>
+        <!-- 联机入口(票 #71,spec §3.2):pill「联机」开联机面板;不安全上下文(http 非 localhost)
+             点击即拦并提示,不放大面;仅 idle 可开,沿 panelExclusion 面板族 -->
+        <button id="net-entry" type="button" class="pill">联机</button>
         <button id="reset" type="button" class="pill">重开</button>
         <!-- 静音开关(spec #12):图标即状态,🔊 可听 / 🔇 已静音;持久化见 ui/muteStore.ts -->
         <button id="mute-toggle" type="button" class="pill" aria-label="静音">🔊</button>
@@ -417,6 +451,49 @@
           <div id="order-body"></div><!-- 行由 OrderPanel 依公告板当前订单生成:鱼种 × 品质门槛 × 数量 + 酬金与持有进度 + 交付钮 -->
         </div>
         <div id="order-feedback" hidden></div><!-- 交付反馈:面板内行内提示,不用 alert -->
+      </div>
+      <!-- 联机面板(票 #71,spec §3.2 入口 + §3.3 配对码回退形态):未联机态 =
+           「创建房间」(房主)/「加入房间」(客人)+ 同一 Wi-Fi 提示行;配对 = 两端
+           同构的配对码三步(1 复制我的配对码 → 2 粘贴对方的配对码 → 3 连接);
+           联机中态 = 对方行 + 回显面(最小验证面,非最终 UI,#72 由 HUD 对方区接管)+
+           结束联机/离开房间。连接建立沿面板自动收起(spec §3.3),收起 ≠ 断开 -->
+      <div id="net-panel" hidden>
+        <div class="panel-head">
+          <span class="panel-title">联机</span>
+          <button id="net-close" type="button" class="pill" aria-label="关闭联机">✕ 关闭</button>
+        </div>
+        <div id="net-idle-view">
+          <div id="net-actions">
+            <button id="net-create" type="button" class="mode-item"><span class="mode-name">创建房间</span><span class="mode-hint">我是房主</span></button>
+            <button id="net-join" type="button" class="mode-item"><span class="mode-name">加入房间</span><span class="mode-hint">我是客人</span></button>
+          </div>
+          <div id="net-wifi-hint">需与对方连接同一 Wi-Fi</div>
+        </div>
+        <div id="net-pairing-view" hidden>
+          <div class="net-step">
+            <div class="shop-section-title">1 复制我的配对码</div>
+            <textarea id="net-my-code" rows="4" readonly></textarea><!-- 我的配对码由组合根生成后写入(房主即时,客人粘贴后) -->
+            <button id="net-copy" type="button" class="pill net-soft">复制</button>
+          </div>
+          <div class="net-step">
+            <div class="shop-section-title">2 粘贴对方的配对码</div>
+            <textarea id="net-their-code" rows="4" placeholder="粘贴对方的配对码"></textarea>
+          </div>
+          <div class="net-step">
+            <div class="shop-section-title">3 连接</div>
+            <div id="net-connect-row">
+              <button id="net-connect" type="button" class="pill net-soft">连接</button>
+              <button id="net-back" type="button" class="pill net-soft">返回</button>
+              <span id="net-status"></span><!-- 状态行:生成中/等待对方/连接中 -->
+            </div>
+          </div>
+        </div>
+        <div id="net-connected-view" hidden>
+          <div id="net-peer-line"></div><!-- 对方行:初始文本由 MultiplayerPanel 在连接建立沿写入 -->
+          <div id="net-echo"></div><!-- 回显面(最小可弃验证面):hello/frame 收发行,由组合根喂入 -->
+          <button id="net-end" type="button" class="pill net-soft">结束联机</button><!-- 初始文案由 MultiplayerPanel 按角色写(结束联机/离开房间) -->
+        </div>
+        <div id="net-error" hidden></div><!-- 配对反馈:行内提示(无法识别/失败/超时),不用 alert -->
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>

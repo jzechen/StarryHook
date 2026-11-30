@@ -1,0 +1,347 @@
+import type { CoreLoop } from '../core/coreLoop'
+import type { NetRole } from '../net/protocol'
+import { decodePairingCode } from '../net/pairingCode'
+import { NET_COPY, netEntryBlockedReason } from '../net/netCopy'
+import { multiplayerPanelAllowed } from './multiplayerPanelPolicy'
+import { PanelExclusion } from './panelExclusion'
+
+/**
+ * 配对端口(组合根实现,票 #71 spec §3.1:信令留组合根)——面板只认这四个
+ * 动作,不感知 RTCPeerConnection/SDP 等任何传输概念;实现见 main.ts。
+ */
+export interface NetPairingPorts {
+  /** 房主「创建房间」:建连预备,产出我的配对码(offer) */
+  hostPrepare(): Promise<string>
+  /** 客人「连接」:接受房主配对码,产出我的配对码(answer) */
+  guestAccept(theirCode: string): Promise<string>
+  /** 房主「连接」:接受客人配对码,完成 SDP 交换 */
+  hostConnect(theirCode: string): Promise<void>
+  /** 拆除当前尝试/会话(返回、关闭、超时、结束联机共用) */
+  endSession(): void
+}
+
+/**
+ * 连接超时(spec §3.5:配对/连接超时 8–10s,取上限;物理故障统一一条文案顶)。
+ * 计时器在面板侧:两端从「连接」按下起算,连接建立沿(onSessionOpened)清除。
+ */
+const CONNECT_TIMEOUT_MS = 10_000
+/** 复制反馈时长(按钮文案「已复制」短闪) */
+const COPY_FEEDBACK_MS = 1200
+/** 回显面行数上限(最小可弃验证面,非最终 UI) */
+const ECHO_MAX_LINES = 4
+
+type NetPanelState = 'idle' | 'pairing' | 'connected'
+
+/**
+ * 联机面板(票 #71,spec #69 §3.2 入口 + §3.3 配对码回退形态):
+ * 顶栏「联机」pill 开;未联机态 = 「创建房间」/「加入房间」+ 同一 Wi-Fi 提示行;
+ * 配对态 = 两端同构的配对码三步(1 复制我的配对码 → 2 粘贴对方的配对码 →
+ * 3 点「连接」)。连接建立沿:配对面板收起 + 双端 toast「客人已加入」(spec §3.3);
+ * 对端离开沿回未联机态;联机中态 = 对方行 + 回显面 + 结束联机/离开房间。
+ *
+ * 面板族先例全沿:PanelExclusion 注册制互斥、入口策略仅 idle 可开
+ * (multiplayerPanelPolicy)、ESC/关钮/互斥收起、打开时核心循环照常推进。
+ * 收起 ≠ 断开:已连接会话不受面板开合影响,结束走「结束联机/离开房间」。
+ * 回显面(echo)由组合根经 onSessionOpened/onSessionEnded/echo 喂入,
+ * 票 #72 的 HUD 对方区接管后整体可弃。
+ */
+export class MultiplayerPanel {
+  private readonly entryBtn: HTMLButtonElement
+  private readonly panelEl: HTMLElement
+  private readonly idleView: HTMLElement
+  private readonly pairingView: HTMLElement
+  private readonly connectedView: HTMLElement
+  private readonly myCodeEl: HTMLTextAreaElement
+  private readonly theirCodeEl: HTMLTextAreaElement
+  private readonly copyBtn: HTMLButtonElement
+  private readonly connectBtn: HTMLButtonElement
+  private readonly backBtn: HTMLButtonElement
+  private readonly statusEl: HTMLElement
+  private readonly errorEl: HTMLElement
+  private readonly peerLineEl: HTMLElement
+  private readonly echoEl: HTMLElement
+  private readonly endBtn: HTMLButtonElement
+  private opened = false
+  private state: NetPanelState = 'idle'
+  private role: NetRole = 'host'
+  /** 防重入:配对端口调用进行中(创建/加入/连接共用一门) */
+  private pairingBusy = false
+  /** 客人已产出应答码(重复点「连接」按空操作) */
+  private guestAccepted = false
+  private connectTimer: ReturnType<typeof setTimeout> | null = null
+  private copyTimer: ReturnType<typeof setTimeout> | null = null
+  private echoLines: string[] = []
+
+  constructor(
+    private deps: {
+      core: CoreLoop
+      isSecure: boolean
+      notify: (text: string) => void
+      ports: NetPairingPorts
+      exclusion?: PanelExclusion
+    },
+  ) {
+    deps.exclusion?.register(this)
+    this.entryBtn = document.getElementById('net-entry') as HTMLButtonElement
+    this.panelEl = document.getElementById('net-panel')!
+    this.idleView = document.getElementById('net-idle-view')!
+    this.pairingView = document.getElementById('net-pairing-view')!
+    this.connectedView = document.getElementById('net-connected-view')!
+    this.myCodeEl = document.getElementById('net-my-code') as HTMLTextAreaElement
+    this.theirCodeEl = document.getElementById('net-their-code') as HTMLTextAreaElement
+    this.copyBtn = document.getElementById('net-copy') as HTMLButtonElement
+    this.connectBtn = document.getElementById('net-connect') as HTMLButtonElement
+    this.backBtn = document.getElementById('net-back') as HTMLButtonElement
+    this.statusEl = document.getElementById('net-status')!
+    this.errorEl = document.getElementById('net-error')!
+    this.peerLineEl = document.getElementById('net-peer-line')!
+    this.echoEl = document.getElementById('net-echo')!
+    this.endBtn = document.getElementById('net-end') as HTMLButtonElement
+
+    this.entryBtn.addEventListener('click', () => {
+      // 不安全上下文先行拦截(spec §3.5:点击联机即拦,不放大写、不开面板)
+      const blocked = netEntryBlockedReason(deps.isSecure)
+      if (blocked) {
+        deps.notify(blocked)
+        this.entryBtn.blur()
+        return
+      }
+      if (multiplayerPanelAllowed(deps.core.phase)) this.setOpen(!this.opened)
+      ;(document.activeElement as HTMLElement | null)?.blur()
+    })
+    document.getElementById('net-close')!.addEventListener('click', () => {
+      this.close()
+    })
+    document.getElementById('net-create')!.addEventListener('click', () => {
+      void this.beginHost()
+    })
+    document.getElementById('net-join')!.addEventListener('click', () => {
+      void this.beginGuest()
+    })
+    this.connectBtn.addEventListener('click', () => {
+      void this.onConnect()
+    })
+    this.copyBtn.addEventListener('click', () => {
+      void this.copyMyCode()
+    })
+    this.backBtn.addEventListener('click', () => {
+      this.abortPairing()
+    })
+    this.endBtn.addEventListener('click', () => {
+      deps.ports.endSession()
+      this.resetToIdle()
+    })
+  }
+
+  /** 是否打开(组合根 openPanel 列表/ESC 关面板消费) */
+  isOpen(): boolean {
+    return this.opened
+  }
+
+  /**
+   * 收起(ESC/关钮/互斥/离开待机共用):配对尝试一并拆除(半途的建连不留
+   * 后台);已连接会话保留——收起 ≠ 结束,结束走「结束联机/离开房间」。
+   */
+  close(): void {
+    this.setOpen(false)
+    if (this.state === 'pairing') {
+      this.deps.ports.endSession()
+      this.resetToIdle()
+    }
+  }
+
+  /**
+   * 连接建立沿(组合根在通道 open 时调用):配对面板收起 + 双端 toast
+   * 「客人已加入」(spec §3.3 定稿);重开面板显示联机中态。
+   */
+  onSessionOpened(role: NetRole): void {
+    this.clearConnectTimer()
+    this.pairingBusy = false
+    this.role = role
+    this.state = 'connected'
+    this.peerLineEl.textContent = role === 'host' ? '已连接 · 对方:客人' : '已连接 · 对方:房主'
+    this.endBtn.textContent = role === 'host' ? '结束联机' : '离开房间'
+    this.echoLines = []
+    this.renderEcho()
+    this.showError(null)
+    this.renderViews()
+    this.setOpen(false)
+    this.deps.notify('客人已加入')
+  }
+
+  /** 对端离开沿(组合根 onPeerLeft 接线):回未联机态,可重新开房/加入 */
+  onSessionEnded(): void {
+    this.clearConnectTimer()
+    this.resetToIdle()
+  }
+
+  /** 回显面追加一行(封顶 ECHO_MAX_LINES;仅联机中态可见) */
+  echo(line: string): void {
+    this.echoLines.push(line)
+    if (this.echoLines.length > ECHO_MAX_LINES) this.echoLines = this.echoLines.slice(-ECHO_MAX_LINES)
+    this.renderEcho()
+  }
+
+  private renderEcho(): void {
+    this.echoEl.textContent = this.echoLines.join('\n')
+  }
+
+  /** 每帧调用:入口可用性(仅 idle)与离开待机自动收起 */
+  update(core: CoreLoop): void {
+    const allowed = multiplayerPanelAllowed(core.phase)
+    this.entryBtn.disabled = !allowed
+    if (this.opened && !allowed) this.close()
+  }
+
+  private async beginHost(): Promise<void> {
+    if (this.pairingBusy) return
+    this.pairingBusy = true
+    this.state = 'pairing'
+    this.role = 'host'
+    this.guestAccepted = false
+    this.myCodeEl.value = ''
+    this.theirCodeEl.value = ''
+    this.showError(null)
+    this.statusEl.textContent = '正在生成配对码…'
+    this.renderViews()
+    try {
+      this.myCodeEl.value = await this.deps.ports.hostPrepare()
+      this.statusEl.textContent = NET_COPY.waitingPeer
+    } catch {
+      this.statusEl.textContent = ''
+      this.showError(NET_COPY.pairingFailed)
+      this.resetToIdle()
+    } finally {
+      this.pairingBusy = false
+    }
+  }
+
+  private beginGuest(): void {
+    if (this.pairingBusy) return
+    this.state = 'pairing'
+    this.role = 'guest'
+    this.guestAccepted = false
+    this.myCodeEl.value = ''
+    this.theirCodeEl.value = ''
+    this.showError(null)
+    // 客人第 1 步的配对码要等第 2 步粘贴后才产得出(answer 依赖 offer)——
+    // 两端同构面板,时序分岔在此:先粘贴,「连接」生成我的配对码
+    this.statusEl.textContent = '先粘贴房主的配对码,再点「连接」'
+    this.renderViews()
+  }
+
+  private async onConnect(): Promise<void> {
+    if (this.state !== 'pairing' || this.pairingBusy) return
+    const theirCode = this.theirCodeEl.value
+    // 粘贴校验(第 2 步):无法识别行内反馈,端口不被调用
+    if (!decodePairingCode(theirCode)) {
+      this.showError(NET_COPY.badCode)
+      return
+    }
+    this.showError(null)
+    this.pairingBusy = true
+    try {
+      if (this.role === 'guest') {
+        if (this.guestAccepted) {
+          this.statusEl.textContent = NET_COPY.waitingPeer
+          return
+        }
+        this.statusEl.textContent = '正在生成配对码…'
+        this.myCodeEl.value = await this.deps.ports.guestAccept(theirCode)
+        this.guestAccepted = true
+        this.statusEl.textContent = NET_COPY.waitingPeer
+      } else {
+        this.statusEl.textContent = '连接中…'
+        await this.deps.ports.hostConnect(theirCode)
+        this.statusEl.textContent = '连接中…'
+      }
+      // 连接窗口开闸(spec §3.5:8–10s 超时,统一文案)
+      this.startConnectTimer()
+    } catch {
+      this.showError(NET_COPY.badCode)
+      this.statusEl.textContent = ''
+    } finally {
+      this.pairingBusy = false
+    }
+  }
+
+  /** 配对超时(spec §3.5 定稿文案):拆除尝试回未联机态,可重开重试 */
+  private startConnectTimer(): void {
+    this.clearConnectTimer()
+    this.connectTimer = setTimeout(() => {
+      this.connectTimer = null
+      this.deps.ports.endSession()
+      this.deps.notify(NET_COPY.connectTimeout)
+      this.resetToIdle()
+    }, CONNECT_TIMEOUT_MS)
+  }
+
+  private async copyMyCode(): Promise<void> {
+    const code = this.myCodeEl.value
+    if (!code) return
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard) {
+        await navigator.clipboard.writeText(code)
+      } else {
+        this.myCodeEl.select()
+      }
+    } catch {
+      this.myCodeEl.select()
+    }
+    this.copyBtn.textContent = '已复制'
+    if (this.copyTimer !== null) clearTimeout(this.copyTimer)
+    this.copyTimer = setTimeout(() => {
+      this.copyTimer = null
+      this.copyBtn.textContent = '复制'
+    }, COPY_FEEDBACK_MS)
+  }
+
+  private abortPairing(): void {
+    this.deps.ports.endSession()
+    this.resetToIdle()
+  }
+
+  private resetToIdle(): void {
+    this.state = 'idle'
+    this.pairingBusy = false
+    this.guestAccepted = false
+    this.myCodeEl.value = ''
+    this.theirCodeEl.value = ''
+    this.statusEl.textContent = ''
+    this.showError(null)
+    this.renderViews()
+  }
+
+  private showError(text: string | null): void {
+    if (text === null) {
+      this.errorEl.hidden = true
+      this.errorEl.textContent = ''
+      return
+    }
+    this.errorEl.hidden = false
+    this.errorEl.textContent = text
+  }
+
+  private clearConnectTimer(): void {
+    if (this.connectTimer !== null) {
+      clearTimeout(this.connectTimer)
+      this.connectTimer = null
+    }
+  }
+
+  private renderViews(): void {
+    this.idleView.hidden = this.state !== 'idle'
+    this.pairingView.hidden = this.state !== 'pairing'
+    this.connectedView.hidden = this.state !== 'connected'
+  }
+
+  private setOpen(open: boolean): void {
+    this.opened = open
+    this.panelEl.hidden = !open
+    if (open) this.exclusion?.notifyOpened(this)
+  }
+
+  private get exclusion(): PanelExclusion | undefined {
+    return this.deps.exclusion
+  }
+}
