@@ -22,7 +22,7 @@ import { GrandSlamOverlay } from './render/grandSlam'
 import { FishingChestTracker } from './render/fishingChest'
 import { loadSceneTextures } from './render/textures'
 import { applyViewportToCanvas } from './render/viewport'
-import { interactionPromptText, nearestInteraction, parseInteractionSpots } from './world/interactions'
+import { interactionLabel, interactionPromptText, nearestInteraction, parseInteractionSpots } from './world/interactions'
 import { warpHintAt } from './world/warpHint'
 import { waterDistancePx } from './world/waterDistance'
 import { WORLD_MAPS } from './world/maps'
@@ -52,6 +52,7 @@ import { StoragePanel } from './ui/storagePanel'
 import { transferBetween } from './ui/storageWiring'
 import { stallPressAction } from './ui/interactionPolicy'
 import { ToastLayer } from './ui/toastLayer'
+import { TouchControls } from './ui/touchControls'
 
 /** 浏览器 localStorage 适配器:读写两侧都吞异常(隐私模式/配额),游戏不受影响 */
 function localStorageKv(): KvStorage {
@@ -287,6 +288,20 @@ async function main(): Promise<void> {
   // 不因各自取值时机不同而打架(核心门禁在 core.update 内消费的即本帧值)
   let nearestTarget: ReturnType<typeof nearestInteraction> = null
   const anyPanelOpen = (): boolean => openPanel() !== null
+  // 移动触控(票 #78,spec §6):DOM 控件层——固定虚拟摇杆(方向分量,死区 10px/
+  // 行程 44px)+ 右下动作钮(蓄力 = 按住,复用既有 holding 通道,与桌面端语义
+  // 逐位一致);触摸只走控件层,画布点按无动作。浮签随最近交互点变文案
+  // (interactionLabel 动作短词,与画布浮签同源),面板打开控件全隐(panelOpen
+  // 挂点),摇杆位置 = 设备本地键(客人也可持久);仅触屏环境启用(pointer: coarse
+  // + 首次触摸兜底),桌面输入路径逐位不变
+  const touchControls = new TouchControls({
+    panelOpen: anyPanelOpen,
+    actionLabel: () =>
+      !director.inputLocked && core.phase === 'idle' && nearestTarget
+        ? interactionLabel(nearestTarget.kind)
+        : null,
+    storage,
+  })
   // 交互点来源注入(核心门禁:idle 按下须最近交互点是钓位才蓄力;
   // 面板打开时来源恒 null——动作键优先关面板,同一次按下不会「关面板又开竿」)。
   // 钓位微差(票 #38):钓位物件的倍率表随来源透传,抛竿按当前钓位读取
@@ -296,11 +311,14 @@ async function main(): Promise<void> {
   })
 
   // —— 输入:鼠标/触摸 + 键盘(动作键 = E/空格/按住鼠标三等效,WASD/方向键 = 移动,ESC = 关面板) ——
+  // 触屏(票 #78 spec §6):触摸只走控件层,画布点按无动作——touch 指针不再当
+  // 动作键(mouseHold);桌面鼠标/触控笔按住语义逐位不变
   const keys = new Set<string>()
   let mouseHold = false
 
   app.canvas.addEventListener('pointerdown', e => {
     e.preventDefault()
+    if (e.pointerType === 'touch') return
     mouseHold = true
   })
   window.addEventListener('pointerup', () => {
@@ -343,9 +361,18 @@ async function main(): Promise<void> {
       dy = dy / len
     }
 
-    // 动作键(票 #36 spec §2.2)= E ∨ 空格 ∨ 鼠标/触摸按住,同语义三等效;
+    // 移动触控(票 #78):控件层每帧采样——方向分量(已归一,摇杆非零时覆盖
+    // 键盘合成;触屏设备本无键盘)与动作钮电平并入动作键聚合(同帧同源,
+    // 蓄力/收竿/小游戏与桌面端同一 holding 通道,核心循环零改动)
+    const touch = touchControls.sample()
+    if (touch.dx !== 0 || touch.dy !== 0) {
+      dx = touch.dx
+      dy = touch.dy
+    }
+
+    // 动作键(票 #36 spec §2.2)= E ∨ 空格 ∨ 鼠标按住 ∨ 触控动作钮,同语义等效;
     // 按下边沿与核心同帧同源(同一 holding 信号),摊位开面板/关面板按意图策略走
-    const holding = mouseHold || keys.has('Space') || keys.has('KeyE')
+    const holding = mouseHold || keys.has('Space') || keys.has('KeyE') || touch.holding
     const pressed = holding && !prevHolding
     prevHolding = holding
     // 范围内最近交互点(本帧单源);面板打开时世界交互全歇(浮签全隐、无动作)
