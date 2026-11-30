@@ -4,7 +4,7 @@ import { computeCamera } from './camera'
 import { AREA_PALETTES } from './areaPalette'
 import { DEFAULT_AREA } from '../core/waterAreas'
 import { FISH } from '../core/fishCatalog'
-import type { CoreLoop } from '../core/coreLoop'
+import type { CoreView } from '../core/coreView'
 import type { Facing, LoopPhase, WaterAreaId } from '../core/types'
 import { BASE_GROUND_GID, waterFillsBounds, type WorldMapData } from '../world/worldMap'
 import { waterAimPoint } from '../world/waterDistance'
@@ -405,7 +405,12 @@ export class WorldScene {
   }
 
   update(
-    core: CoreLoop,
+    /**
+     * 玩家核心状态的结构化视图(票 #70,spec §2.4):场景只认 CoreView 接口,
+     * 不认 CoreLoop 本体——单人装配线传 CoreLoop 实例(结构化匹配),
+     * 联机客人侧传 RemoteMirror(快照镜像,实现同接口)即可插同一套渲染代码。
+     */
+    core: CoreView,
     t: number,
     dt: number,
     prompt?: InteractionPromptState | null,
