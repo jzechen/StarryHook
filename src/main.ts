@@ -24,7 +24,11 @@ import { loadSceneTextures } from './render/textures'
 import { applyViewportToCanvas } from './render/viewport'
 import { NetTransport } from './net/netTransport'
 import { decodePairingCode, encodePairingCode } from './net/pairingCode'
-import { netMessage, type NetRole, type WorldSnapshot } from './net/protocol'
+import { netMessage, GAME_VERSION, type NetRole, type PosPayload, type WorldSnapshot } from './net/protocol'
+import { helloGate } from './net/helloGate'
+import { APPEARANCE_HUES, loadAppearanceHue, saveAppearanceHue } from './net/guestAppearance'
+import { HostGuestRod } from './net/hostGuest'
+import { NET_COPY } from './net/netCopy'
 import { MultiplayerPanel, type NetPairingPorts } from './ui/multiplayerPanel'
 import { interactionLabel, interactionPromptText, nearestInteraction, parseInteractionSpots } from './world/interactions'
 import { warpHintAt } from './world/warpHint'
@@ -252,26 +256,39 @@ async function main(): Promise<void> {
   const orderPanel = new OrderPanel(orders, backpack, deliverOrderOutcome(orders, backpack, wallet), panelExclusion)
   // 轻提示层:新收录等常规轻提示,顶部居中,不拦截游戏输入
   const toasts = new ToastLayer()
-  // —— 联机(票 #71,spec #69 §3.1 + §3.2 骨架 + §3.3 配对码回退形态)——
+  // —— 联机(票 #71 信令配对 + 票 #72 上行半边:hello/welcome/reject + pos 上行
+  // + 房主侧客人竿,spec #69 §2.1/§2.4)——
   // 信令配对(手工带外 SDP 交换)按 spec 留组合根:裸 RTCPeerConnection,
   // iceServers: [](同 LAN 只需 host/mDNS 候选,零信令依赖)+ 非 trickle
   // (等 gathering complete,1s 超时;spec §3.1 硬约束)。NetTransport 只包裹
   // 已建立的 DataChannel,不泄漏任何 WebRTC 概念;消息 = {v,type,seq,payload}
-  // JSON 判别联合(src/net/protocol)。回显面(下方 netSessionOpened 接线)是
-  // 最小可弃验证面:屏上可见 hello/frame 收发,真实 20Hz 帧与 world 快照构建
-  // 归票 #72,QR 扫码归票 #76。
+  // JSON 判别联合(src/net/protocol)。
+  // 本票(#72)接线:加入屏选外观(设备本地键)→ hello(版本/已有客人校验,
+  // 拒绝带原因)→ welcome → 客人本地移动 30Hz pos 上行(warp 本地权威);
+  // 房主侧装配客人竿(第二 CoreLoop,网络位置覆盖 + interact 绑最新位置)并
+  // 起真实 20Hz frame 下行(下行消费 = RemoteMirror/HUD 对方区,归票 #73)。
+  // 意图执行器与 world「变更即发」归票 #74/#75;断线屏与 3s 判死归票 #77。
   const ICE_GATHER_TIMEOUT_MS = 1_000
-  // hello 载荷的「游戏版本」(spec §2.4 校验源);版本单源与 reject 消费归票 #72
-  const HELLO_GAME_VERSION = '0.1.0'
-  // 客人外观占位色相(加入屏选外观归票 #72,spec §1.1 色相变体先例)
-  const GUEST_HUE_PLACEHOLDER = 160
-  // 回显帧供给节拍:验证面取慢速(真实基线 20Hz 归 #72)
-  const ECHO_FRAME_INTERVAL_MS = 200
+  // 下行 frame 节拍(spec §2.6 数字基线:20Hz)
+  const NET_FRAME_INTERVAL_MS = 50
+  // 客人位置上行节拍(spec §2.6:30Hz;warp 的 mapId 随位置流上报)
+  const NET_POS_INTERVAL_MS = 33
+  // reject 投递窗口:发完 reject 留一拍再拆线(reliable+ordered 上先送达再关闭)
+  const NET_REJECT_CLOSE_DELAY_MS = 300
 
   let netPc: RTCPeerConnection | null = null
   let netTransport: NetTransport | null = null
   let netFrameTimer: ReturnType<typeof setInterval> | null = null
-  let netFrameCount = 0
+  let netPosTimer: ReturnType<typeof setInterval> | null = null
+  let netRejectTimer: ReturnType<typeof setTimeout> | null = null
+  // 房主侧客人竿(热插拔:hello 放行时装配,断开/重开时摘除,房主世界不停)
+  let netHostGuest: HostGuestRod | null = null
+  /** 客人最新位置流(30Hz;interact 查询与跨图渲染判定的组合根读数) */
+  let netGuestPos: PosPayload | null = null
+  /** 客人会话进行中(客人侧:已进场,移动本地权威 + 零落盘) */
+  let netGuestActive = false
+  /** 客人已受欢迎但未进场(垂钓/过场/面板中等待 idle 就绪,同「仅 idle」门纪律) */
+  let netPendingGuestEnter = false
   let netOnSessionOpened: ((transport: NetTransport, role: NetRole) => void) | null = null
 
   const netEndSession = (): void => {
@@ -279,6 +296,22 @@ async function main(): Promise<void> {
       clearInterval(netFrameTimer)
       netFrameTimer = null
     }
+    if (netPosTimer !== null) {
+      clearInterval(netPosTimer)
+      netPosTimer = null
+    }
+    if (netRejectTimer !== null) {
+      clearTimeout(netRejectTimer)
+      netRejectTimer = null
+    }
+    if (netGuestActive || netPendingGuestEnter) {
+      // 客人退场:恢复本机落盘(spec §3.2 客人零落盘只在会话内生效;断开屏归 #77)
+      if (netGuestActive) director.exitGuestSession()
+      netGuestActive = false
+      netPendingGuestEnter = false
+    }
+    netHostGuest = null
+    netGuestPos = null
     netTransport?.close()
     netTransport = null
     netPc?.close()
@@ -363,63 +396,125 @@ async function main(): Promise<void> {
   })
 
   // 联机面板(第七块互斥面板):入口「仅 idle 可开」+ panelExclusion 互斥在面板族内,
-  // 不安全上下文拦截文案单源 netCopy(spec §3.5);配对码三步形态见 ui/multiplayerPanel
+  // 不安全上下文拦截文案单源 netCopy(spec §3.5);配对码三步形态见 ui/multiplayerPanel。
+  // 外观选席(票 #72,spec §1.1/§2.4):加入屏本地先选外观(色相变体),设备本地键
+  // 记住偏好(guestAppearance 单源;「客人零落档」的唯一例外,spec §3.2)
   const netPanel = new MultiplayerPanel({
     core,
     isSecure: window.isSecureContext,
     notify: text => toasts.showText(text),
     ports: netPorts,
     exclusion: panelExclusion,
+    appearance: {
+      variants: APPEARANCE_HUES,
+      hue: loadAppearanceHue(storage),
+      onSelect: hue => saveAppearanceHue(storage, hue),
+    },
   })
 
-  // 连接建立沿的 hello/frame 回显接线(最小验证面,#72 接管后整体可弃):
-  // 客人发 hello、收 welcome/frame;房主收 hello、回 welcome(内嵌首个 world)并
-  // 起慢速 frame 供给(房主位置/朝向,真实 20Hz 渲染帧归 #72)。
+  // 连接建立沿的会话装配(票 #72,spec §2.4 加入流程):
+  // 客人发 hello(选席外观 + 游戏版本)→ 房主校验(版本不符/已有客人 → reject
+  // 带原因,短延后拆线)→ welcome(内嵌首个 world)→ 客人等 idle 就绪进场
+  // (出生点 = 村舍出生点)→ 30Hz pos 上行。房主侧放行即装配客人竿(第二
+  // CoreLoop)+ 起真实 20Hz frame(下行消费归 #73)。面板回显面只剩会话事件
+  // (hello/welcome/reject),HUD 对方区(票 #73)接管后整体可弃。
   netOnSessionOpened = (transport, role) => {
+    // 拒终会话标记(本连接闭包内):reject 送达后客人自拆会先触发房主侧
+    // 对端离开沿——那是拒绝的终结,不是「客人已离开」断线演出
+    let rejectSent = false
     if (role === 'guest') {
-      transport.send(netMessage('hello', { v: HELLO_GAME_VERSION, appearance: { hue: GUEST_HUE_PLACEHOLDER } }))
+      // 加入屏选的外观偏好(设备本地键,spec §3.2「外观偏好除外」)随 hello 上行
+      transport.send(netMessage('hello', { v: GAME_VERSION, appearance: { hue: loadAppearanceHue(storage) } }))
       netPanel.echo('→ hello')
       let welcomed = false
-      let frames = 0
       transport.onMessage(msg => {
+        if (netTransport !== transport) return
+        if (msg.type === 'reject') {
+          // 拒绝带原因送达客人侧(spec §3.5 定稿文案):自拆抑制对端离开沿
+          // (拒绝是会话终点,不再走「连接已断开」断线演出),回加入页可重试
+          transport.close()
+          netEndSession()
+          netPanel.onSessionEnded()
+          toasts.showText(msg.payload.reason === 'version' ? NET_COPY.rejectVersion : NET_COPY.rejectRoomFull)
+          return
+        }
         if (msg.type === 'welcome' && !welcomed) {
           welcomed = true
+          // 会话建立沿(spec §3.3):面板收起 + toast「客人已加入」;进场门:
+          // 垂钓/过场/面板中先挂起(同「仅 idle」门纪律),ticker 就绪沿进场
+          netPanel.onSessionOpened('guest')
           netPanel.echo('← welcome')
-        }
-        if (msg.type === 'frame') {
-          frames++
-          netPanel.echo(`← frame ×${frames}`)
+          netPendingGuestEnter = true
         }
       })
     } else {
       let hellos = 0
-      netFrameCount = 0
       transport.onMessage(msg => {
-        // hello 幂等闩锁:重复 hello 不再回 welcome、不再起新的 frame 供给
-        if (msg.type !== 'hello' || hellos > 0 || netTransport !== transport) return
+        if (netTransport !== transport) return
+        // 位置流(30Hz):暂存最新位置(每帧 update 前覆盖;interact 查询同源)
+        if (msg.type === 'pos') {
+          netGuestPos = msg.payload
+          netHostGuest?.applyPosition(msg.payload)
+          return
+        }
+        if (msg.type !== 'hello') return
+        // hello 幂等闩锁:同一连接的重复 hello 静默忽略;跨连接的「已有客人」
+        // 由校验门以会话态裁决(第二个客人连接 → reject room-full)
+        if (hellos > 0) return
         hellos++
+        // 会话建立沿(spec §3.3)在放行分支;先 echo 再建会话态(建立沿会清空回显面)
         netPanel.echo('← hello')
+        const decision = helloGate(msg.payload, { gameVersion: GAME_VERSION, guestJoined: netHostGuest !== null })
+        if (decision.action === 'reject') {
+          netPanel.echo('→ reject')
+          rejectSent = true
+          transport.send(netMessage('reject', { reason: decision.reason }))
+          // 留出投递窗口再拆线(自拆不算对端离开;客人先自拆触发的离开沿按
+          // rejectSent 静默,不弹「客人已离开」)
+          netRejectTimer = setTimeout(() => {
+            netRejectTimer = null
+            if (netTransport === transport) netEndSession()
+          }, NET_REJECT_CLOSE_DELAY_MS)
+          return
+        }
+        // 放行:装配客人竿(热插拔——房主世界不重启不暂停)+ 回 welcome + 起 20Hz frame
+        netGuestPos = null
+        netHostGuest = new HostGuestRod({
+          seed,
+          weather: core.weather, // 天气显式对齐房主(spec §2.1:世界只有一份天气)
+          hue: msg.payload.appearance.hue,
+          // interact 查询绑客人最新位置(钓位半径 24px vs 30Hz ≈2.3px/帧,无误拒);
+          // holding 电平上行归票 #74——本票来源查得到、按不下去
+          interactionSource: () => {
+            if (!netGuestPos) return null
+            const target = nearestInteraction(interactionsOf(netGuestPos.mapId), netGuestPos.x, netGuestPos.y)
+            return target?.kind === 'spot' ? { kind: 'spot', spotMul: target.spotMul } : null
+          },
+        })
         transport.send(netMessage('welcome', { world: netWorldSnapshot() }))
+        // 会话建立沿(spec §3.3):面板收起 + 双端 toast「客人已加入」
+        netPanel.onSessionOpened('host')
         netPanel.echo('→ welcome')
         netFrameTimer = setInterval(() => {
-          netFrameCount++
+          if (netTransport !== transport) return
+          const view = netHostGuest?.view
           transport.send(
             netMessage('frame', {
               host: { mapId: director.mapId, x: core.px, y: core.py, facing: core.facing },
-              guest: null,
-              guestScore: 0,
+              guest: view ? { x: view.px, y: view.py, facing: view.facing } : null,
+              guestScore: netHostGuest?.score ?? 0,
             }),
           )
-          netPanel.echo(`→ frame ×${netFrameCount}`)
-        }, ECHO_FRAME_INTERVAL_MS)
+        }, NET_FRAME_INTERVAL_MS)
       })
     }
     // 对端离开沿(spec §2.5「断线」):两侧回未联机态;房主侧 toast 沿 spec §4.3
-    // 定稿文案「客人已离开」,客人侧断线屏归票 #74,本票以「连接已断开」定稿标题兜底
+    // 定稿文案「客人已离开」,客人侧断线屏归票 #74,本票以「连接已断开」定稿标题兜底;
+    // 拒终会话(reject 已送出)的离开沿静默——拒绝不是断线演出
     transport.onPeerLeft(() => {
       netEndSession()
       netPanel.onSessionEnded()
-      toasts.showText(role === 'host' ? '客人已离开' : '连接已断开')
+      if (!rejectSent) toasts.showText(role === 'host' ? '客人已离开' : '连接已断开')
     })
   }
   // 大满贯全屏演出(票 #43,spec §5.2):替代既有 toast——画布内横幅 +
@@ -477,10 +572,11 @@ async function main(): Promise<void> {
     storage,
   })
   // 交互点来源注入(核心门禁:idle 按下须最近交互点是钓位才蓄力;
-  // 面板打开时来源恒 null——动作键优先关面板,同一次按下不会「关面板又开竿」)。
+  // 面板打开时来源恒 null——动作键优先关面板,同一次按下不会「关面板又开竿」;
+  // 客人会话中同样恒 null(票 #72:客人不抛竿,垂钓上行归 #74))。
   // 钓位微差(票 #38):钓位物件的倍率表随来源透传,抛竿按当前钓位读取
   core.setInteractionSource(() => {
-    if (anyPanelOpen()) return null
+    if (anyPanelOpen() || netGuestActive) return null
     return nearestTarget?.kind === 'spot' ? { kind: 'spot', spotMul: nearestTarget.spotMul } : null
   })
 
@@ -549,9 +645,11 @@ async function main(): Promise<void> {
     const holding = mouseHold || keys.has('Space') || keys.has('KeyE') || touch.holding
     const pressed = holding && !prevHolding
     prevHolding = holding
-    // 范围内最近交互点(本帧单源);面板打开时世界交互全歇(浮签全隐、无动作)
+    // 范围内最近交互点(本帧单源);面板打开时世界交互全歇(浮签全隐、无动作);
+    // 客人会话中世界动作全歇(票 #72:垂钓/意图上行归 #74/#75,本地面板与
+    // 世界动作按「零可变世界态」口径禁用,浮签全隐)
     const panelOpen = anyPanelOpen()
-    nearestTarget = panelOpen ? null : nearestInteraction(interactionsOf(director.mapId), core.px, core.py)
+    nearestTarget = panelOpen || netGuestActive ? null : nearestInteraction(interactionsOf(director.mapId), core.px, core.py)
 
     // 过场中输入锁定(票 #35):组合根停止喂输入,核心停在 idle——
     // 核心循环不感知过场;位置冻结,存档门禁同样跳过(worldDirector 内判)
@@ -575,6 +673,10 @@ async function main(): Promise<void> {
     // (现身沿/同步累计/捕获沿结算都在追踪器内,场景图标显隐随其 active 供给)
     fishingChest.update(core, dt)
 
+    // 房主侧客人竿(票 #72,spec §2.1):网络位置覆盖后再推进(位置流在
+    // onMessage 已 applyPosition;每帧覆盖 + 零移动 update,热插拔不暂停世界)
+    netHostGuest?.update(dt)
+
     // 动作键按下边沿 → 意图(关闭口径优先):关面板 / 摊位开商店 / 储物箱开转移
     // 面板 / 宝箱一次性开启 / 公告板开订单面板 / 叙事物读彩蛋;钓位蓄力抛竿不经
     // 此处——核心已按交互门禁在本帧 update 内处理。
@@ -583,7 +685,8 @@ async function main(): Promise<void> {
     // 过场中同样不响应(输入锁定的组成部分,票 #35)
     // 宝箱(票 #41)同样仅待机响应:开箱是世界动作,垂钓中不结算;已开箱
     // open() 返回 false = 不结算不弹提示(一次性判定单点在 ChestOpenedStore)
-    if (pressed && !director.inputLocked) {
+    // 客人会话中不响应(票 #72:世界动作全歇,意图上行归 #74/#75)
+    if (pressed && !director.inputLocked && !netGuestActive) {
       const intent = stallPressAction(panelOpen, nearestTarget?.kind ?? null)
       if (intent === 'close-panel') openPanel()?.close()
       else if (intent === 'open-shop') shopPanel.open()
@@ -633,10 +736,36 @@ async function main(): Promise<void> {
       !panelOpen && !director.inputLocked && core.phase === 'idle' && !promptState
         ? warpHintAt(WORLD_MAPS[director.mapId], core.px, core.py)
         : null
+    // 客人就绪进场(票 #72,spec §2.4):welcome 已到、等「idle ∧ 无面板 ∧
+    // 非过场」就绪沿——出生点 = 村舍出生点(导演直落),随后起 30Hz pos 上行
+    // (warp 本地权威:过场客户端自跑,mapId 随位置流上报)
+    if (netPendingGuestEnter && !panelOpen && !director.inputLocked && core.phase === 'idle') {
+      netPendingGuestEnter = false
+      netGuestActive = true
+      director.enterGuestSession()
+      if (netTransport !== null && netPosTimer === null) {
+        netPosTimer = setInterval(() => {
+          if (netTransport === null || !netGuestActive) return
+          netTransport.send(
+            netMessage('pos', { mapId: director.mapId, x: core.px, y: core.py, facing: core.facing }),
+          )
+        }, NET_POS_INTERVAL_MS)
+      }
+    }
     // 世界推进(票 #35):过场状态机、出口检测、换图落位、存档门禁、场景渲染
     // (交互浮签随场景渲染一并供给,放最后——过场完成/换图在本帧内生效;
     // 入图场景名横幅由导演在淡入完成沿起演,组合根不经手)
-    director.update(tk.lastTime / 1000, dt, promptState, warpHint, fishingChest.active)
+    // 远端客人渲染(票 #72):同图才渲染,跨图裁决在导演(场景层只认同图供给)
+    director.update(
+      tk.lastTime / 1000,
+      dt,
+      promptState,
+      warpHint,
+      fishingChest.active,
+      netHostGuest && netHostGuest.mapId !== null
+        ? { mapId: netHostGuest.mapId, hue: netHostGuest.hue, view: netHostGuest.view }
+        : null,
+    )
     // 场景配乐(票 #54):入图沿(本帧 director.update 内)切轨后,交叉淡入淡出
     // 的双轨供给每帧透传给播放器(outgoing = 淡出旧轨,incoming = 当前轨);
     // 静音覆盖 = MuteAwareSfxPlayer.setBgm(静音即对整条通道显式停)

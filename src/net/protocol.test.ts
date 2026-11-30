@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import packageJson from '../../package.json'
 import {
+  GAME_VERSION,
   NET_PROTOCOL_VERSION,
   decodeNetMessage,
   netMessage,
@@ -207,5 +209,11 @@ describe('消息判别联合类型(目录逐型可区分)', () => {
     for (const [msg, type] of samples) {
       expect(msg.type).toBe(type)
     }
+  })
+})
+
+describe('游戏版本单源(票 #72:hello 载荷 v 的校验源,不再内联在组合根)', () => {
+  it('GAME_VERSION 与 package.json version 一致(构建身份单一来源)', () => {
+    expect(GAME_VERSION).toBe(packageJson.version)
   })
 })

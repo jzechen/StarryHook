@@ -47,6 +47,18 @@ export class SceneTransition {
     this.alpha = 0
   }
 
+  /**
+   * 撤销过场(票 #72 客人进场沿):直落新落位前调用——回 idle、alpha 归零、
+   * 目标清空,后续 update 不再报告 switch/arrived(既定换图不会在撤销后发生)。
+   * 幂等:idle 时空操作。
+   */
+  abort(): void {
+    this.phase = 'idle'
+    this.alpha = 0
+    this.t = 0
+    this.pendingWarp = null
+  }
+
   /** 每帧推进;返回本帧动作(见时序契约) */
   update(dt: number): TransitionAction {
     if (this.phase === 'idle') return 'none'

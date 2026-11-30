@@ -1,7 +1,6 @@
 /**
  * 联机文案单源(票 #71,spec #69 §3.5「错误与提示文案(定稿)」):
- * 全文字符串照抄 spec,不重定;其余三条(版本不符 / 已有客人 / 相机不可用)
- * 随各自消费票落表(#72 reject、#76 扫码),不在此预放死文案。
+ * 全文字符串照抄 spec,不重定;reject 两条随票 #72 落表,相机不可用一条随 #76。
  */
 
 export const NET_COPY = {
@@ -18,6 +17,10 @@ export const NET_COPY = {
   pairingFailed: '配对失败,请重试',
   /** 第 2 步粘贴有效后的等待状态行(spec §3.3 三步形态的状态语) */
   waitingPeer: '把配对码发给对方,等待连接…',
+  /** 版本不符 reject(spec §3.5,票 #72 hello 校验):toast 送达客人侧 */
+  rejectVersion: '游戏版本不同,请双方更新到相同版本',
+  /** 已有客人 reject(spec §3.5,票 #72):toast 送达客人侧 */
+  rejectRoomFull: '房间已有客人(仅支持双人)',
 } as const
 
 /**

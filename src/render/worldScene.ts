@@ -2,10 +2,11 @@ import { Application, Container, Graphics, Sprite, Text, TilingSprite } from 'pi
 import { advanceWalkPhase, breathPose, castLeanPose, facingToward, shadowPose, walkBobOffset } from './characterMotion'
 import { computeCamera } from './camera'
 import { AREA_PALETTES } from './areaPalette'
+import { hueTint } from './hueTint'
 import { DEFAULT_AREA } from '../core/waterAreas'
 import { FISH } from '../core/fishCatalog'
 import type { CoreView } from '../core/coreView'
-import type { Facing, LoopPhase, WaterAreaId } from '../core/types'
+import type { Facing, LoopPhase, MapId, WaterAreaId } from '../core/types'
 import { BASE_GROUND_GID, waterFillsBounds, type WorldMapData } from '../world/worldMap'
 import { waterAimPoint } from '../world/waterDistance'
 import type { WarpHint } from '../world/warpHint'
@@ -95,6 +96,21 @@ export interface InteractionPromptState {
  */
 export type ChestOpenLookup = (chestId: string) => boolean
 
+/**
+ * 远端客人渲染入参(票 #72,spec §2.4「双端同图互渲染、跨图不渲染」):
+ * 房主屏渲染客人角色的供给——客人竿渲染态(房主侧第二 CoreLoop,CoreView
+ * 同缝,票 #70)+ 外观色相(hello 载荷)。跨图裁决在导演层(自身 mapId 比对),
+ * 本层收到即渲染:同图才传、跨图传 null。
+ */
+export interface RemoteGuestRender {
+  /** 客人最新位置流所属场景(导演裁决用;本层只读 px/py/facing) */
+  mapId: MapId
+  /** 外观色相(0..359;hueTint 上色,变化才重设 tint) */
+  hue: number
+  /** 客人竿渲染态(网络位置已覆盖后的本帧值) */
+  view: CoreView
+}
+
 /** 场景内一只宝箱:物件层条目派生的静态精灵(位置不随帧变,贴图随已开态切换) */
 interface ChestSprite {
   chestId: string
@@ -138,6 +154,16 @@ export class WorldScene {
   /** 脚下影子(票 #49):贴地椭圆,随 bob 微缩淡;画在角色精灵之下 */
   private shadow = new Graphics()
   private playerSprite: Sprite
+  /** 客人角色(票 #72):同构 player 容器,外观色相 tint 区分;跨图隐藏 */
+  private guestPlayer = new Container()
+  private guestShadow = new Graphics()
+  private guestSprite: Sprite
+  /** 最近一次应用的客人外观色相(变化才重设 tint) */
+  private guestHue: number | null = null
+  /** 客人行走相位(按网络位置位移推进,与本人同源 characterMotion) */
+  private guestWalkPhase = 0
+  private guestPrevX = -1
+  private guestPrevY = -1
   private bobberSprite = new Container()
   /** 钓上宝箱图标(票 #56):等待/咬钩期挂浮标旁(world 层);显隐由组合根按追踪器供给 */
   private fishingChestSprite = new Sprite()
@@ -303,6 +329,18 @@ export class WorldScene {
     this.shadow.position.set(0, PLAYER_FOOT_OFFSET)
     this.player.addChild(this.shadow, this.playerSprite)
 
+    // 客人角色(票 #72):与本人同构(影子 + 精灵,脚底锚点),初始隐藏——
+    // 显隐与位置随 update 的远端供给;外观色相 tint 区分双端(本人原色)
+    this.guestSprite = new Sprite(textures.playerFrames.down[0]!)
+    this.guestSprite.anchor.set(0.5, 1)
+    this.guestSprite.position.set(0, PLAYER_FOOT_OFFSET)
+    this.guestSprite.label = 'guest-body'
+    this.guestShadow.label = 'guest-shadow'
+    this.guestShadow.position.set(0, PLAYER_FOOT_OFFSET)
+    this.guestPlayer.label = 'guest-player'
+    this.guestPlayer.visible = false
+    this.guestPlayer.addChild(this.guestShadow, this.guestSprite)
+
     app.stage.addChild(this.world, this.ui)
     this.world.addChild(
       this.groundTiling,
@@ -316,6 +354,7 @@ export class WorldScene {
       this.line,
       this.chargeBar,
       this.player,
+      this.guestPlayer,
       this.bobberSprite,
       this.fishingChestSprite,
       this.bang,
@@ -420,6 +459,11 @@ export class WorldScene {
      * 等待/咬钩期挂浮标旁、小游戏期入轨道跟鱼;false/缺省 = 本竿无宝箱。
      */
     chestActive?: boolean,
+    /**
+     * 远端客人渲染入参(票 #72):客人同图时由导演传入,跨图/无客人传 null。
+     * 客人角色随网络位置渲染(外观色相 tint),跨图不渲染由导演裁决。
+     */
+    remote?: RemoteGuestRender | null,
   ): void {
     const W = this.app.screen.width
     const H = this.app.screen.height
@@ -537,6 +581,43 @@ export class WorldScene {
       .clear()
       .ellipse(0, 0, sp.rx, sp.ry)
       .fill({ color: 0x0b1f12, alpha: sp.alpha })
+
+    // 客人角色(票 #72):网络位置驱动的同构渲染——朝向随位置流,行走相位按
+    // 实际位移推进(与本人同源);待机 = 呼吸。垂钓姿态/浮标等客人竿演出随
+    // 票 #74 接入;跨图(导演裁决为 null)/无客人 = 隐藏,重现首帧不推相位
+    // (防瞬移伪影)。外观色相 tint 变化才重设。
+    if (remote) {
+      const gv = remote.view
+      if (remote.hue !== this.guestHue) {
+        this.guestHue = remote.hue
+        this.guestSprite.tint = hueTint(remote.hue)
+      }
+      let guestMoved = 0
+      if (this.guestPrevX >= 0) guestMoved = Math.hypot(gv.px - this.guestPrevX, gv.py - this.guestPrevY)
+      this.guestPrevX = gv.px
+      this.guestPrevY = gv.py
+      this.guestWalkPhase = advanceWalkPhase(this.guestWalkPhase, guestMoved)
+      const guestWalking = this.guestWalkPhase > 0
+      const guestFrame = guestWalking ? Math.floor(this.guestWalkPhase) % PLAYER_FRAME_COUNT : 0
+      const guestPose = guestWalking
+        ? { dy: walkBobOffset(this.guestWalkPhase), scaleY: 1, rotation: 0 }
+        : breathPose(t)
+      this.guestSprite.texture = this.textures.playerFrames[gv.facing][guestFrame]!
+      this.guestSprite.position.y = PLAYER_FOOT_OFFSET + guestPose.dy
+      this.guestSprite.scale.set(1, guestPose.scaleY)
+      this.guestSprite.rotation = guestPose.rotation
+      this.guestPlayer.position.set(Math.round(gv.px), Math.round(gv.py))
+      this.guestPlayer.visible = true
+      const gsp = shadowPose(guestWalking ? -walkBobOffset(this.guestWalkPhase) : 0)
+      this.guestShadow
+        .clear()
+        .ellipse(0, 0, gsp.rx, gsp.ry)
+        .fill({ color: 0x0b1f12, alpha: gsp.alpha })
+    } else {
+      this.guestPlayer.visible = false
+      this.guestPrevX = -1
+      this.guestWalkPhase = 0
+    }
 
     const showBobber = core.phase !== 'idle' && core.phase !== 'charging'
     let bx = tx

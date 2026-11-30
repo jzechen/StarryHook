@@ -29,6 +29,16 @@ describe('连接超时文案(spec §3.5 定稿单源,8–10s 超时统一一条)
   })
 })
 
+describe('reject 文案(spec §3.5 定稿单源,票 #72:hello 校验拒绝)', () => {
+  it('版本不符 reject:照抄 spec,不重定', () => {
+    expect(NET_COPY.rejectVersion).toBe('游戏版本不同,请双方更新到相同版本')
+  })
+
+  it('已有客人 reject:照抄 spec,不重定', () => {
+    expect(NET_COPY.rejectRoomFull).toBe('房间已有客人(仅支持双人)')
+  })
+})
+
 describe('联机入口策略(沿 panelExclusion 面板族先例:仅 idle 可开)', () => {
   it('仅待机可开;蓄力/等待/咬钩/小游戏/结算一律禁用', () => {
     expect(multiplayerPanelAllowed('idle')).toBe(true)
