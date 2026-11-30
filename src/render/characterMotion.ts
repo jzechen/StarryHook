@@ -9,7 +9,7 @@ import type { Facing } from '../core/types'
  * (480×270 逻辑分辨率,亚像素偏移会读作抖动)。
  */
 
-/** 判定「在移动」的每帧最小位移(逻辑像素;与 coreLoop/worldScene 的 MOVE_EPS 同阈) */
+/** 判定「在移动」的每帧最小位移(逻辑像素;与 core/movement 的 MOVE_EPS 同阈) */
 const MOVE_EPS = 0.1
 
 /**

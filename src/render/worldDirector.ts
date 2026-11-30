@@ -1,6 +1,7 @@
 import { Application, Container, Graphics } from 'pixi.js'
-import { PLAYER_HALF_H, PLAYER_HALF_W, type CoreLoop } from '../core/coreLoop'
+import type { CoreMapBinding, CoreView } from '../core/coreView'
 import type { KvStorage } from '../core/kvSnapshot'
+import { PLAYER_HALF_H, PLAYER_HALF_W } from '../core/movement'
 import { PlayerPositionStore, type PlayerPositionSnapshot } from '../core/playerPosition'
 import type { MapId } from '../core/types'
 import { deriveWaterArea, isKnownMapId, SCENE_NAMES, WORLD_MAPS } from '../world/maps'
@@ -30,7 +31,14 @@ import { WorldScene } from './worldScene'
 export interface WorldDirectorDeps {
   app: Application
   textures: SceneTextures
-  core: CoreLoop
+  /**
+   * 玩家核心状态(票 #70,spec §2.4 结构化视图 + 世界绑定面):导演只认
+   * CoreView & CoreMapBinding 接口,不认 CoreLoop 本体——单人装配线传
+   * CoreLoop 实例(结构化匹配:视图供渲染/出口检测/存档读数,绑定面供
+   * 开机恢复与换图落位注入);联机客人侧 = 本地移动层绑定世界 + RemoteMirror
+   * 只读视图(镜像不实现绑定面,不进本缝)。
+   */
+  core: CoreView & CoreMapBinding
   /** KvStorage(组合根的 localStorage 适配器;快照键见 playerPosition.ts) */
   storage: KvStorage
   /** 宝箱已开态查询(票 #41,组合根注入;场景按 id 切换闭箱/空箱外观) */
@@ -50,7 +58,7 @@ const POSITION_SAVE_INTERVAL = 0.25
 const FADE_COLOR = 0x000000
 
 export class WorldDirector {
-  private readonly core: CoreLoop
+  private readonly core: CoreView & CoreMapBinding
   private readonly textures: SceneTextures
   private readonly app: Application
   private readonly chestIsOpen: (chestId: string) => boolean
