@@ -22,6 +22,10 @@ import { GrandSlamOverlay } from './render/grandSlam'
 import { FishingChestTracker } from './render/fishingChest'
 import { loadSceneTextures } from './render/textures'
 import { applyViewportToCanvas } from './render/viewport'
+import { NetTransport } from './net/netTransport'
+import { decodePairingCode, encodePairingCode } from './net/pairingCode'
+import { netMessage, type NetRole, type WorldSnapshot } from './net/protocol'
+import { MultiplayerPanel, type NetPairingPorts } from './ui/multiplayerPanel'
 import { interactionPromptText, nearestInteraction, parseInteractionSpots } from './world/interactions'
 import { warpHintAt } from './world/warpHint'
 import { waterDistancePx } from './world/waterDistance'
@@ -247,6 +251,176 @@ async function main(): Promise<void> {
   const orderPanel = new OrderPanel(orders, backpack, deliverOrderOutcome(orders, backpack, wallet), panelExclusion)
   // 轻提示层:新收录等常规轻提示,顶部居中,不拦截游戏输入
   const toasts = new ToastLayer()
+  // —— 联机(票 #71,spec #69 §3.1 + §3.2 骨架 + §3.3 配对码回退形态)——
+  // 信令配对(手工带外 SDP 交换)按 spec 留组合根:裸 RTCPeerConnection,
+  // iceServers: [](同 LAN 只需 host/mDNS 候选,零信令依赖)+ 非 trickle
+  // (等 gathering complete,1s 超时;spec §3.1 硬约束)。NetTransport 只包裹
+  // 已建立的 DataChannel,不泄漏任何 WebRTC 概念;消息 = {v,type,seq,payload}
+  // JSON 判别联合(src/net/protocol)。回显面(下方 netSessionOpened 接线)是
+  // 最小可弃验证面:屏上可见 hello/frame 收发,真实 20Hz 帧与 world 快照构建
+  // 归票 #72,QR 扫码归票 #76。
+  const ICE_GATHER_TIMEOUT_MS = 1_000
+  // hello 载荷的「游戏版本」(spec §2.4 校验源);版本单源与 reject 消费归票 #72
+  const HELLO_GAME_VERSION = '0.1.0'
+  // 客人外观占位色相(加入屏选外观归票 #72,spec §1.1 色相变体先例)
+  const GUEST_HUE_PLACEHOLDER = 160
+  // 回显帧供给节拍:验证面取慢速(真实基线 20Hz 归 #72)
+  const ECHO_FRAME_INTERVAL_MS = 200
+
+  let netPc: RTCPeerConnection | null = null
+  let netTransport: NetTransport | null = null
+  let netFrameTimer: ReturnType<typeof setInterval> | null = null
+  let netFrameCount = 0
+  let netOnSessionOpened: ((transport: NetTransport, role: NetRole) => void) | null = null
+
+  const netEndSession = (): void => {
+    if (netFrameTimer !== null) {
+      clearInterval(netFrameTimer)
+      netFrameTimer = null
+    }
+    netTransport?.close()
+    netTransport = null
+    netPc?.close()
+    netPc = null
+  }
+
+  /** 非 trickle 的 gathering 等待(spec §3.1):complete 沿或 1s 超时,先到先走 */
+  const waitIceGathering = (pc: RTCPeerConnection): Promise<void> =>
+    new Promise(resolve => {
+      if (pc.iceGatheringState === 'complete') {
+        resolve()
+        return
+      }
+      const onChange = (): void => {
+        if (pc.iceGatheringState !== 'complete') return
+        pc.removeEventListener('icegatheringstatechange', onChange)
+        clearTimeout(timer)
+        resolve()
+      }
+      const timer = setTimeout(() => {
+        pc.removeEventListener('icegatheringstatechange', onChange)
+        resolve()
+      }, ICE_GATHER_TIMEOUT_MS)
+      pc.addEventListener('icegatheringstatechange', onChange)
+    })
+
+  const netWireChannel = (channel: RTCDataChannel, role: NetRole): void => {
+    channel.onopen = () => {
+      netTransport = new NetTransport(channel)
+      netOnSessionOpened?.(netTransport, role)
+    }
+  }
+
+  // 配对端口(信令细节):面板只认「产出我的码 / 接受对方的码」四个动作
+  const netPorts: NetPairingPorts = {
+    hostPrepare: async () => {
+      netEndSession()
+      const pc = new RTCPeerConnection({ iceServers: [] })
+      netPc = pc
+      netWireChannel(pc.createDataChannel('starryhook-net'), 'host')
+      await pc.setLocalDescription(await pc.createOffer())
+      await waitIceGathering(pc)
+      const sdp = pc.localDescription?.sdp
+      if (!sdp) throw new Error('offer sdp unavailable')
+      return encodePairingCode('offer', sdp)
+    },
+    guestAccept: async theirCode => {
+      const parsed = decodePairingCode(theirCode)
+      if (!parsed || parsed.kind !== 'offer') throw new Error('not an offer code')
+      netEndSession()
+      const pc = new RTCPeerConnection({ iceServers: [] })
+      netPc = pc
+      pc.ondatachannel = ev => netWireChannel(ev.channel, 'guest')
+      await pc.setRemoteDescription({ type: 'offer', sdp: parsed.sdp })
+      await pc.setLocalDescription(await pc.createAnswer())
+      await waitIceGathering(pc)
+      const sdp = pc.localDescription?.sdp
+      if (!sdp) throw new Error('answer sdp unavailable')
+      return encodePairingCode('answer', sdp)
+    },
+    hostConnect: async theirCode => {
+      const parsed = decodePairingCode(theirCode)
+      if (!parsed || parsed.kind !== 'answer' || !netPc) throw new Error('not an answer code')
+      await netPc.setRemoteDescription({ type: 'answer', sdp: parsed.sdp })
+    },
+    endSession: netEndSession,
+  }
+
+  // world 快照的最小构建(回显面用;真实快照构建与「变更即发」单点归票 #72 执行器)
+  const netWorldSnapshot = (): WorldSnapshot => ({
+    coins: wallet.coins(),
+    collection: [],
+    orders: [],
+    backpack: [],
+    guestBackpack: [],
+    storage: [],
+    guestOpenedChests: [],
+    baitCounts: {},
+    baitEquipped: null,
+    hostLevel: progression.level(),
+    hostRod: progression.rod().name,
+  })
+
+  // 联机面板(第七块互斥面板):入口「仅 idle 可开」+ panelExclusion 互斥在面板族内,
+  // 不安全上下文拦截文案单源 netCopy(spec §3.5);配对码三步形态见 ui/multiplayerPanel
+  const netPanel = new MultiplayerPanel({
+    core,
+    isSecure: window.isSecureContext,
+    notify: text => toasts.showText(text),
+    ports: netPorts,
+    exclusion: panelExclusion,
+  })
+
+  // 连接建立沿的 hello/frame 回显接线(最小验证面,#72 接管后整体可弃):
+  // 客人发 hello、收 welcome/frame;房主收 hello、回 welcome(内嵌首个 world)并
+  // 起慢速 frame 供给(房主位置/朝向,真实 20Hz 渲染帧归 #72)。
+  netOnSessionOpened = (transport, role) => {
+    if (role === 'guest') {
+      transport.send(netMessage('hello', { v: HELLO_GAME_VERSION, appearance: { hue: GUEST_HUE_PLACEHOLDER } }))
+      netPanel.echo('→ hello')
+      let welcomed = false
+      let frames = 0
+      transport.onMessage(msg => {
+        if (msg.type === 'welcome' && !welcomed) {
+          welcomed = true
+          netPanel.echo('← welcome')
+        }
+        if (msg.type === 'frame') {
+          frames++
+          netPanel.echo(`← frame ×${frames}`)
+        }
+      })
+    } else {
+      let hellos = 0
+      netFrameCount = 0
+      transport.onMessage(msg => {
+        // hello 幂等闩锁:重复 hello 不再回 welcome、不再起新的 frame 供给
+        if (msg.type !== 'hello' || hellos > 0 || netTransport !== transport) return
+        hellos++
+        netPanel.echo('← hello')
+        transport.send(netMessage('welcome', { world: netWorldSnapshot() }))
+        netPanel.echo('→ welcome')
+        netFrameTimer = setInterval(() => {
+          netFrameCount++
+          transport.send(
+            netMessage('frame', {
+              host: { mapId: director.mapId, x: core.px, y: core.py, facing: core.facing },
+              guest: null,
+              guestScore: 0,
+            }),
+          )
+          netPanel.echo(`→ frame ×${netFrameCount}`)
+        }, ECHO_FRAME_INTERVAL_MS)
+      })
+    }
+    // 对端离开沿(spec §2.5「断线」):两侧回未联机态;房主侧 toast 沿 spec §4.3
+    // 定稿文案「客人已离开」,客人侧断线屏归票 #74,本票以「连接已断开」定稿标题兜底
+    transport.onPeerLeft(() => {
+      netEndSession()
+      netPanel.onSessionEnded()
+      toasts.showText(role === 'host' ? '客人已离开' : '连接已断开')
+    })
+  }
   // 大满贯全屏演出(票 #43,spec §5.2):替代既有 toast——画布内横幅 +
   // 星芒/彩带粒子(约 2s),屏空间挂组合根 stage(场景过场遮罩之上;换图时
   // director 经 pinOnTop 按开机层序复位,演出不随场景重建被掩埋)。
@@ -282,7 +456,7 @@ async function main(): Promise<void> {
   }
   // 已开面板(互斥协调器保证至多一个):面板打开时世界动作全歇、浮签全隐、移动锁死
   const openPanel = (): { close(): void } | null =>
-    [collectionPanel, shopPanel, modePanel, backpackPanel, storagePanel, orderPanel].find(p => p.isOpen()) ?? null
+    [collectionPanel, shopPanel, modePanel, backpackPanel, storagePanel, orderPanel, netPanel].find(p => p.isOpen()) ?? null
   // 每帧刷新的「范围内最近交互点」:交互门禁/浮签/自动切水/摊位动作四方同源,
   // 不因各自取值时机不同而打架(核心门禁在 core.update 内消费的即本帧值)
   let nearestTarget: ReturnType<typeof nearestInteraction> = null
@@ -554,6 +728,9 @@ async function main(): Promise<void> {
     // 公告板面板(票 #55):离开待机自动收起、当前订单与持有进度刷新
     // (打开时游戏照常推进——垂钓中可积累,交付不限时)
     orderPanel.update(core)
+    // 联机面板(票 #71):入口可用性(仅 idle)、离开待机自动收起;
+    // 已连接会话不受面板开合影响(收起 ≠ 断开)
+    netPanel.update(core)
   })
 }
 
