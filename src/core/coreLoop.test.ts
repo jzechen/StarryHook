@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { CoreLoop, PLAYER_HALF_H, PLAYER_HALF_W, type UpdateInput } from './coreLoop'
+import { CoreLoop, type UpdateInput } from './coreLoop'
+import { PLAYER_HALF_H, PLAYER_HALF_W } from './movement'
 import { rollQuality, sessionQualityRng } from './quality'
 import { Rng } from './rng'
 import { TUNE, type BarParams } from '../config'

@@ -1,6 +1,7 @@
 import { Application, Container, Graphics } from 'pixi.js'
-import { PLAYER_HALF_H, PLAYER_HALF_W, type CoreLoop } from '../core/coreLoop'
+import type { CoreLoop } from '../core/coreLoop'
 import type { KvStorage } from '../core/kvSnapshot'
+import { PLAYER_HALF_H, PLAYER_HALF_W } from '../core/movement'
 import { PlayerPositionStore, type PlayerPositionSnapshot } from '../core/playerPosition'
 import type { MapId } from '../core/types'
 import { deriveWaterArea, isKnownMapId, SCENE_NAMES, WORLD_MAPS } from '../world/maps'
