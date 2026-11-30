@@ -1,7 +1,7 @@
 import { TUNE } from '../config'
 import type { ChestLoot } from '../core/chests'
 import { FISHING_CHEST_LOOTS } from '../core/chests'
-import type { CoreLoop } from '../core/coreLoop'
+import type { CoreView } from '../core/coreView'
 import { deriveSeed, Rng } from '../core/rng'
 import type { LoopPhase } from '../core/types'
 
@@ -125,8 +125,12 @@ export class FishingChestTracker {
     return this.total > 0 ? this.synced / this.total : 0
   }
 
-  /** 每帧推进:先判相位边沿(现身/结算/消失),再做小游戏同步累计 */
-  update(core: CoreLoop, dt: number): void {
+  /**
+   * 每帧推进:先判相位边沿(现身/结算/消失),再做小游戏同步累计。
+   * 消费面 = CoreView(票 #70,spec §2.4):phase/mg/rodParams 皆为视图字段
+   * ——单人喂 CoreLoop 本体,联机侧喂本地核心或镜像(同接口)。
+   */
+  update(core: CoreView, dt: number): void {
     const phase = core.phase
     if (phase !== this.prevPhase) {
       if (phase === 'waiting') {
