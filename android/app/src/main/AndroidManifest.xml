@@ -33,4 +33,8 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 双向 QR 扫码(票 #76,spec §3.4):WebView getUserMedia 的 VIDEO_CAPTURE
+         由 Capacitor BridgeWebChromeClient.onPermissionRequest 映射为本运行时权限
+         (授权后 request.grant 回放给 WebView);无此项扫码态相机链路静默拒绝 -->
+    <uses-permission android:name="android.permission.CAMERA" />
 </manifest>

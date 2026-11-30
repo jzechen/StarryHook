@@ -28,6 +28,7 @@ pnpm build    # 类型检查 + 生产构建
 | BGM | 3 轨场景配乐(村舍/河谷/湖畔,循环):`public/sfx/bgm-*.ogg` | OGA:Zane Little Music「Apple Cider」「Flowerbed Fields」;Tsorthan Grove「Harmony in the Mists」 | CC0 1.0 |
 | 场景 | 流水/岸线波纹/草地/行走角色/摊位农夫:`public/sprites/`(16x16 基线) | OGA:InThePixel / Zabin / Syrsly / Flixberry Entertainment;Kenney:Tiny Town / Tiny Dungeon / Tiny Farm(逐项链接见 NOTICES) | CC0 1.0 |
 | UI | 面板/按钮九宫格(DOM 主题,票 #47 选型):`public/ui/kenney-rpg/` | Kenney「UI Pack: RPG Expansion」 | CC0 1.0 |
+| 代码依赖 | 联机配对二维码:编码 `qrcode-generator` + 解码 `jsqr`(票 #76;体积与选型理由见 NOTICES 代码依赖表) | kazuhikoarase / cozmo(逐项链接见 NOTICES) | MIT / Apache-2.0 |
 
 - 派生规则与素材管线:`public/sprites/README.md`(场景)、`public/sfx/README.md`(音效甄别留痕)、`public/ui/kenney-rpg/README.md`(九宫格切片契约与令牌草案)
 - 场景切片唯一入口:`src/render/textures.ts`;音效映射:`src/ui/sfxMapping.ts`

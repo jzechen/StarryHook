@@ -24,6 +24,9 @@ import { loadSceneTextures } from './render/textures'
 import { applyViewportToCanvas } from './render/viewport'
 import { NetTransport } from './net/netTransport'
 import { decodePairingCode, encodePairingCode } from './net/pairingCode'
+import { drawQrCanvas } from './net/qrRender'
+import { WebQrCamera } from './net/qrCameraWeb'
+import { WebQrFrameDecoder } from './net/qrDecoderWeb'
 import { netMessage, type NetRole, type WorldSnapshot } from './net/protocol'
 import { MultiplayerPanel, type NetPairingPorts } from './ui/multiplayerPanel'
 import { interactionLabel, interactionPromptText, nearestInteraction, parseInteractionSpots } from './world/interactions'
@@ -363,19 +366,29 @@ async function main(): Promise<void> {
   })
 
   // 联机面板(第七块互斥面板):入口「仅 idle 可开」+ panelExclusion 互斥在面板族内,
-  // 不安全上下文拦截文案单源 netCopy(spec §3.5);配对码三步形态见 ui/multiplayerPanel
+  // 不安全上下文拦截文案单源 netCopy(spec §3.5);QR 主流程(票 #76,spec §3.3/
+  // §3.4)= 默认路径:相机/解码/渲染三缝注入,web 与 Capacitor 壳同一份代码;
+  // 配对码三步为回退路径(票 #71 形态保留,面板内一键互转)
   const netPanel = new MultiplayerPanel({
     core,
     isSecure: window.isSecureContext,
     notify: text => toasts.showText(text),
     ports: netPorts,
+    qr: {
+      camera: new WebQrCamera(),
+      decoder: new WebQrFrameDecoder(),
+      renderer: drawQrCanvas,
+    },
     exclusion: panelExclusion,
   })
 
   // 连接建立沿的 hello/frame 回显接线(最小验证面,#72 接管后整体可弃):
   // 客人发 hello、收 welcome/frame;房主收 hello、回 welcome(内嵌首个 world)并
   // 起慢速 frame 供给(房主位置/朝向,真实 20Hz 渲染帧归 #72)。
+  // 面板连接沿先行(票 #76 冒烟发现 #71 漏挂):配对面板收起 + 双端 toast
+  // 「客人已加入」+ 配对超时清除(spec §3.3),再挂回显面。
   netOnSessionOpened = (transport, role) => {
+    netPanel.onSessionOpened(role)
     if (role === 'guest') {
       transport.send(netMessage('hello', { v: HELLO_GAME_VERSION, appearance: { hue: GUEST_HUE_PLACEHOLDER } }))
       netPanel.echo('→ hello')

@@ -1,13 +1,17 @@
 import type { CoreLoop } from '../core/coreLoop'
-import type { NetRole } from '../net/protocol'
 import { decodePairingCode } from '../net/pairingCode'
+import { qrDisplaySizePx } from '../net/qrRender'
+import { QrScanSession, type QrCamera, type QrFrameDecoder } from '../net/qrScanSession'
 import { NET_COPY, netEntryBlockedReason } from '../net/netCopy'
+import type { NetRole } from '../net/protocol'
 import { multiplayerPanelAllowed } from './multiplayerPanelPolicy'
 import { PanelExclusion } from './panelExclusion'
 
 /**
  * 配对端口(组合根实现,票 #71 spec §3.1:信令留组合根)——面板只认这四个
  * 动作,不感知 RTCPeerConnection/SDP 等任何传输概念;实现见 main.ts。
+ * QR 主流程(票 #76)复用同一组端口:扫中的文本就是对方的配对码,
+ * guestAccept/hostConnect 的解析与校验单点不变。
  */
 export interface NetPairingPorts {
   /** 房主「创建房间」:建连预备,产出我的配对码(offer) */
@@ -20,24 +24,46 @@ export interface NetPairingPorts {
   endSession(): void
 }
 
+/** 二维码渲染缝(组合根给真实现 = qrRender.drawQrCanvas;测试桩可编程) */
+export type QrRenderFn = (canvas: HTMLCanvasElement, text: string, sidePx: number) => boolean
+
+/** QR 缝(票 #76):相机 + 帧解码 + 二维码渲染,全部注入——node 测试无 getUserMedia */
+export interface QrPanelPorts {
+  camera: QrCamera
+  decoder: QrFrameDecoder
+  renderer: QrRenderFn
+  now?: () => number
+}
+
 /**
  * 连接超时(spec §3.5:配对/连接超时 8–10s,取上限;物理故障统一一条文案顶)。
- * 计时器在面板侧:两端从「连接」按下起算,连接建立沿(onSessionOpened)清除。
+ * 计时器在面板侧:两端从「对端可建连」起算(客人 = answer 产出;房主 = 扫中
+ * answer),连接建立沿(onSessionOpened)清除——与配对码回退态「连接按下起算」
+ * 同一刻度:人的动作(拿手机对准)不计入超时,信令换完后的静默才算。
  */
 const CONNECT_TIMEOUT_MS = 10_000
 /** 复制反馈时长(按钮文案「已复制」短闪) */
 const COPY_FEEDBACK_MS = 1200
 /** 回显面行数上限(最小可弃验证面,非最终 UI) */
 const ECHO_MAX_LINES = 4
+/** 客人未粘码时的提示(配对码回退态第 2 步前置说明) */
+const GUEST_PASTE_FIRST_HINT = '先粘贴房主的配对码,再点「连接」'
 
 type NetPanelState = 'idle' | 'pairing' | 'connected'
 
+/** QR 主流程的四个次态(票 #76,spec §3.3):按角色各两态 */
+type QrStage = 'show-offer' | 'scan-answer' | 'scan-offer' | 'show-answer'
+
 /**
- * 联机面板(票 #71,spec #69 §3.2 入口 + §3.3 配对码回退形态):
+ * 联机面板(票 #71 配对码回退 + 票 #76 QR 主流程,spec #69 §3.2/§3.3/§3.5):
  * 顶栏「联机」pill 开;未联机态 = 「创建房间」/「加入房间」+ 同一 Wi-Fi 提示行;
- * 配对态 = 两端同构的配对码三步(1 复制我的配对码 → 2 粘贴对方的配对码 →
- * 3 点「连接」)。连接建立沿:配对面板收起 + 双端 toast「客人已加入」(spec §3.3);
- * 对端离开沿回未联机态;联机中态 = 对方行 + 回显面 + 结束联机/离开房间。
+ * 配对态双路径并存——
+ * - QR 主流程(默认):房主「等待客人加入」offer 大码 → 「扫描客人的码」次态;
+ *   客人相机预览「对准房主的二维码」→ 扫中翻转 answer 大码 +「连接中…」;
+ * - 配对码回退:两端同构三步(1 复制我的配对码 → 2 粘贴对方的配对码 → 3 连接);
+ * 切换钮互转两条路径,不拆当前尝试(码是同一份 SDP)。
+ * 连接建立沿:配对面板收起 + 双端 toast「客人已加入」(spec §3.3);对端离开沿回
+ * 未联机态;联机中态 = 对方行 + 回显面 + 结束联机/离开房间。
  *
  * 面板族先例全沿:PanelExclusion 注册制互斥、入口策略仅 idle 可开
  * (multiplayerPanelPolicy)、ESC/关钮/互斥收起、打开时核心循环照常推进。
@@ -51,6 +77,20 @@ export class MultiplayerPanel {
   private readonly idleView: HTMLElement
   private readonly pairingView: HTMLElement
   private readonly connectedView: HTMLElement
+  private readonly qrViewEl: HTMLElement
+  private readonly codeViewEl: HTMLElement
+  private readonly qrHostShowEl: HTMLElement
+  private readonly qrHostScanEl: HTMLElement
+  private readonly qrGuestScanEl: HTMLElement
+  private readonly qrGuestAnswerEl: HTMLElement
+  private readonly qrCanvasHostEl: HTMLCanvasElement
+  private readonly qrCanvasGuestEl: HTMLCanvasElement
+  private readonly qrVideoHostEl: HTMLVideoElement
+  private readonly qrVideoGuestEl: HTMLVideoElement
+  private readonly qrStatusEl: HTMLElement
+  private readonly hostScanBtn: HTMLButtonElement
+  private readonly hostQrBtn: HTMLButtonElement
+  private readonly modeBtn: HTMLButtonElement
   private readonly myCodeEl: HTMLTextAreaElement
   private readonly theirCodeEl: HTMLTextAreaElement
   private readonly copyBtn: HTMLButtonElement
@@ -64,10 +104,18 @@ export class MultiplayerPanel {
   private opened = false
   private state: NetPanelState = 'idle'
   private role: NetRole = 'host'
+  /** 配对态双路径:qr 主流程 / code 配对码回退(选择跨重试保留,重开面板不丢) */
+  private pairingMode: 'qr' | 'code' = 'qr'
+  /** QR 次态(仅 state=pairing ∧ mode=qr 时非空) */
+  private qrStage: QrStage | null = null
   /** 防重入:配对端口调用进行中(创建/加入/连接共用一门) */
   private pairingBusy = false
   /** 客人已产出应答码(重复点「连接」按空操作) */
   private guestAccepted = false
+  /** 相机扫码会话(仅 QR 扫码态非空;扫中/切换/收起/超时统一收口) */
+  private scanSession: QrScanSession | null = null
+  /** 大码上次渲染的视口(窗口变化重排的廉价哨兵) */
+  private lastQrViewport: { w: number; h: number } | null = null
   private connectTimer: ReturnType<typeof setTimeout> | null = null
   private copyTimer: ReturnType<typeof setTimeout> | null = null
   private echoLines: string[] = []
@@ -78,6 +126,7 @@ export class MultiplayerPanel {
       isSecure: boolean
       notify: (text: string) => void
       ports: NetPairingPorts
+      qr: QrPanelPorts
       exclusion?: PanelExclusion
     },
   ) {
@@ -87,6 +136,20 @@ export class MultiplayerPanel {
     this.idleView = document.getElementById('net-idle-view')!
     this.pairingView = document.getElementById('net-pairing-view')!
     this.connectedView = document.getElementById('net-connected-view')!
+    this.qrViewEl = document.getElementById('net-qr-view')!
+    this.codeViewEl = document.getElementById('net-code-view')!
+    this.qrHostShowEl = document.getElementById('net-qr-host-show')!
+    this.qrHostScanEl = document.getElementById('net-qr-host-scan')!
+    this.qrGuestScanEl = document.getElementById('net-qr-guest-scan')!
+    this.qrGuestAnswerEl = document.getElementById('net-qr-guest-answer')!
+    this.qrCanvasHostEl = document.getElementById('net-qr-canvas-host') as HTMLCanvasElement
+    this.qrCanvasGuestEl = document.getElementById('net-qr-canvas-guest') as HTMLCanvasElement
+    this.qrVideoHostEl = document.getElementById('net-qr-video-host') as HTMLVideoElement
+    this.qrVideoGuestEl = document.getElementById('net-qr-video-guest') as HTMLVideoElement
+    this.qrStatusEl = document.getElementById('net-qr-status')!
+    this.hostScanBtn = document.getElementById('net-qr-host-scan-btn') as HTMLButtonElement
+    this.hostQrBtn = document.getElementById('net-qr-host-qr-btn') as HTMLButtonElement
+    this.modeBtn = document.getElementById('net-pair-mode-btn') as HTMLButtonElement
     this.myCodeEl = document.getElementById('net-my-code') as HTMLTextAreaElement
     this.theirCodeEl = document.getElementById('net-their-code') as HTMLTextAreaElement
     this.copyBtn = document.getElementById('net-copy') as HTMLButtonElement
@@ -127,6 +190,16 @@ export class MultiplayerPanel {
     this.backBtn.addEventListener('click', () => {
       this.abortPairing()
     })
+    this.hostScanBtn.addEventListener('click', () => {
+      this.enterHostScan()
+    })
+    this.hostQrBtn.addEventListener('click', () => {
+      // 「返回我的码」:只切次态,配对尝试不动(客人可能还在扫)
+      if (this.qrStage === 'scan-answer') this.enterHostShow()
+    })
+    this.modeBtn.addEventListener('click', () => {
+      this.onTogglePairMode()
+    })
     this.endBtn.addEventListener('click', () => {
       deps.ports.endSession()
       this.resetToIdle()
@@ -140,7 +213,8 @@ export class MultiplayerPanel {
 
   /**
    * 收起(ESC/关钮/互斥/离开待机共用):配对尝试一并拆除(半途的建连不留
-   * 后台);已连接会话保留——收起 ≠ 结束,结束走「结束联机/离开房间」。
+   * 后台,相机随收口关闭);已连接会话保留——收起 ≠ 结束,结束走「结束联机/
+   * 离开房间」。
    */
   close(): void {
     this.setOpen(false)
@@ -157,6 +231,8 @@ export class MultiplayerPanel {
   onSessionOpened(role: NetRole): void {
     this.clearConnectTimer()
     this.pairingBusy = false
+    this.stopScan()
+    this.qrStage = null
     this.role = role
     this.state = 'connected'
     this.peerLineEl.textContent = role === 'host' ? '已连接 · 对方:客人' : '已连接 · 对方:房主'
@@ -186,12 +262,25 @@ export class MultiplayerPanel {
     this.echoEl.textContent = this.echoLines.join('\n')
   }
 
-  /** 每帧调用:入口可用性(仅 idle)与离开待机自动收起 */
+  /**
+   * 每帧调用:入口可用性(仅 idle)、离开待机自动收起、扫码 tick(节流解码
+   * 在会话内)与大码随窗口变化重排(仅展示态比较两个数字的哨兵)。
+   */
   update(core: CoreLoop): void {
     const allowed = multiplayerPanelAllowed(core.phase)
     this.entryBtn.disabled = !allowed
     if (this.opened && !allowed) this.close()
+    this.scanSession?.tick()
+    if (this.qrStage === 'show-offer' || this.qrStage === 'show-answer') {
+      const w = window.innerWidth
+      const h = window.innerHeight
+      if (!this.lastQrViewport || this.lastQrViewport.w !== w || this.lastQrViewport.h !== h) {
+        this.renderQrCanvas(this.qrStage === 'show-offer' ? this.qrCanvasHostEl : this.qrCanvasGuestEl)
+      }
+    }
   }
+
+  // —— 配对入口(两条路径共用同一组端口) ——
 
   private async beginHost(): Promise<void> {
     if (this.pairingBusy) return
@@ -203,10 +292,15 @@ export class MultiplayerPanel {
     this.theirCodeEl.value = ''
     this.showError(null)
     this.statusEl.textContent = '正在生成配对码…'
+    this.qrStage = 'show-offer' // 准备期即立壳,生成完成沿画大码(无空白闪烁)
     this.renderViews()
     try {
       this.myCodeEl.value = await this.deps.ports.hostPrepare()
-      this.statusEl.textContent = NET_COPY.waitingPeer
+      if (this.pairingMode === 'qr') {
+        this.enterHostShow()
+      } else {
+        this.statusEl.textContent = NET_COPY.waitingPeer
+      }
     } catch {
       this.statusEl.textContent = ''
       this.showError(NET_COPY.pairingFailed)
@@ -224,11 +318,155 @@ export class MultiplayerPanel {
     this.myCodeEl.value = ''
     this.theirCodeEl.value = ''
     this.showError(null)
-    // 客人第 1 步的配对码要等第 2 步粘贴后才产得出(answer 依赖 offer)——
-    // 两端同构面板,时序分岔在此:先粘贴,「连接」生成我的配对码
-    this.statusEl.textContent = '先粘贴房主的配对码,再点「连接」'
+    if (this.pairingMode === 'qr') {
+      this.enterGuestScan()
+    } else {
+      // 客人第 1 步的配对码要等第 2 步粘贴后才产得出(answer 依赖 offer)——
+      // 两端同构面板,时序分岔在此:先粘贴,「连接」生成我的配对码
+      this.statusEl.textContent = GUEST_PASTE_FIRST_HINT
+      this.renderViews()
+    }
+  }
+
+  // —— QR 次态迁移(spec §3.3 四态;所有迁移统一收相机与视图) ——
+
+  private enterHostShow(): void {
+    this.stopScan()
+    this.qrStage = 'show-offer'
+    this.renderViews()
+    this.renderQrCanvas(this.qrCanvasHostEl)
+    this.qrStatusEl.textContent = NET_COPY.qrHostShowStatus
+  }
+
+  private enterHostScan(): void {
+    if (this.state !== 'pairing' || this.pairingBusy || this.role !== 'host' || this.pairingMode !== 'qr') return
+    this.stopScan()
+    this.qrStage = 'scan-answer'
+    this.renderViews()
+    this.qrStatusEl.textContent = NET_COPY.qrHostScanStatus
+    this.startScan(this.qrVideoHostEl)
+  }
+
+  private enterGuestScan(): void {
+    this.stopScan()
+    this.qrStage = 'scan-offer'
+    this.renderViews()
+    this.qrStatusEl.textContent = NET_COPY.qrGuestScanStatus
+    this.startScan(this.qrVideoGuestEl)
+  }
+
+  private enterGuestAnswer(): void {
+    this.stopScan()
+    this.qrStage = 'show-answer'
+    this.renderViews()
+    this.renderQrCanvas(this.qrCanvasGuestEl)
+    this.qrStatusEl.textContent = NET_COPY.qrGuestAnswerStatus
+  }
+
+  // —— 扫码会话(内容校验在此处:角色码定向,非本侧的码静默忽略继续扫) ——
+
+  private startScan(video: HTMLVideoElement): void {
+    this.stopScan()
+    this.scanSession = new QrScanSession({
+      camera: this.deps.qr.camera,
+      decoder: this.deps.qr.decoder,
+      video,
+      onText: text => this.onScannedText(text),
+      onError: err => this.onCameraError(err),
+      now: this.deps.qr.now,
+    })
+  }
+
+  private stopScan(): void {
+    this.scanSession?.close()
+    this.scanSession = null
+  }
+
+  /** 扫码采纳判定(会话按返回值决定收场):非本角色的码/垃圾内容忽略继续扫 */
+  private onScannedText(text: string): boolean {
+    const parsed = decodePairingCode(text)
+    if (!parsed || this.pairingBusy) return false
+    if (this.role === 'host') {
+      // 扫到自己的 offer(反光/回扫)或垃圾内容:忽略,相机继续
+      if (parsed.kind !== 'answer' || this.qrStage !== 'scan-answer') return false
+      void this.acceptGuestAnswer(text)
+      return true
+    }
+    if (parsed.kind !== 'offer' || this.qrStage !== 'scan-offer') return false
+    void this.acceptHostOffer(text)
+    return true
+  }
+
+  private async acceptGuestAnswer(text: string): Promise<void> {
+    this.pairingBusy = true
+    this.stopScan()
+    try {
+      await this.deps.ports.hostConnect(text)
+      this.qrStatusEl.textContent = NET_COPY.qrGuestAnswerStatus
+      // 连接窗口开闸(spec §3.5:8–10s 超时,统一文案)
+      this.startConnectTimer()
+    } catch {
+      this.showError(NET_COPY.pairingFailed)
+      this.enterHostShow()
+    } finally {
+      this.pairingBusy = false
+    }
+  }
+
+  private async acceptHostOffer(text: string): Promise<void> {
+    this.pairingBusy = true
+    this.stopScan()
+    try {
+      this.myCodeEl.value = await this.deps.ports.guestAccept(text)
+      this.guestAccepted = true
+      this.enterGuestAnswer()
+      this.startConnectTimer()
+    } catch {
+      this.showError(NET_COPY.pairingFailed)
+      this.enterGuestScan()
+    } finally {
+      this.pairingBusy = false
+    }
+  }
+
+  /** 相机不可用(spec §3.5 定稿文案):客人自动落配对码回退;房主回大码(QR 仍可被扫) */
+  private onCameraError(_err: unknown): void {
+    this.stopScan()
+    this.showError(NET_COPY.cameraUnavailable)
+    if (this.role === 'guest') {
+      this.useCodeMode()
+    } else {
+      this.enterHostShow()
+    }
+  }
+
+  // —— 双路径切换(码是同一份 SDP,切换不拆尝试) ——
+
+  private onTogglePairMode(): void {
+    if (this.state !== 'pairing') return
+    if (this.pairingMode === 'qr') {
+      this.useCodeMode()
+      return
+    }
+    this.pairingMode = 'qr'
+    if (this.role === 'host') {
+      this.enterHostShow()
+    } else if (this.guestAccepted) {
+      this.enterGuestAnswer()
+    } else {
+      this.enterGuestScan()
+    }
+  }
+
+  private useCodeMode(): void {
+    this.stopScan()
+    this.pairingMode = 'code'
+    this.qrStage = null
+    this.statusEl.textContent = this.role === 'guest' && !this.guestAccepted ? GUEST_PASTE_FIRST_HINT : NET_COPY.waitingPeer
     this.renderViews()
   }
+
+  // —— 配对码回退态(票 #71 形态,行为逐位保留) ——
 
   private async onConnect(): Promise<void> {
     if (this.state !== 'pairing' || this.pairingBusy) return
@@ -251,9 +489,9 @@ export class MultiplayerPanel {
         this.guestAccepted = true
         this.statusEl.textContent = NET_COPY.waitingPeer
       } else {
-        this.statusEl.textContent = '连接中…'
+        this.statusEl.textContent = NET_COPY.qrGuestAnswerStatus
         await this.deps.ports.hostConnect(theirCode)
-        this.statusEl.textContent = '连接中…'
+        this.statusEl.textContent = NET_COPY.qrGuestAnswerStatus
       }
       // 连接窗口开闸(spec §3.5:8–10s 超时,统一文案)
       this.startConnectTimer()
@@ -302,9 +540,11 @@ export class MultiplayerPanel {
   }
 
   private resetToIdle(): void {
+    this.stopScan()
     this.state = 'idle'
     this.pairingBusy = false
     this.guestAccepted = false
+    this.qrStage = null
     this.myCodeEl.value = ''
     this.theirCodeEl.value = ''
     this.statusEl.textContent = ''
@@ -329,10 +569,31 @@ export class MultiplayerPanel {
     }
   }
 
+  /** 大码渲染(失败 = 超容量等):自动落配对码回退,不留在空 QR 态 */
+  private renderQrCanvas(canvas: HTMLCanvasElement): void {
+    const text = this.myCodeEl.value
+    if (text === '') return
+    const w = window.innerWidth
+    const h = window.innerHeight
+    this.lastQrViewport = { w, h }
+    const ok = this.deps.qr.renderer(canvas, text, qrDisplaySizePx(w, h))
+    if (!ok) this.useCodeMode()
+  }
+
   private renderViews(): void {
     this.idleView.hidden = this.state !== 'idle'
     this.pairingView.hidden = this.state !== 'pairing'
     this.connectedView.hidden = this.state !== 'connected'
+    const qr = this.state === 'pairing' && this.pairingMode === 'qr'
+    this.qrViewEl.hidden = !qr
+    this.codeViewEl.hidden = !(this.state === 'pairing' && this.pairingMode === 'code')
+    this.qrHostShowEl.hidden = !(qr && this.qrStage === 'show-offer')
+    this.qrHostScanEl.hidden = !(qr && this.qrStage === 'scan-answer')
+    this.qrGuestScanEl.hidden = !(qr && this.qrStage === 'scan-offer')
+    this.qrGuestAnswerEl.hidden = !(qr && this.qrStage === 'show-answer')
+    this.hostScanBtn.hidden = !(qr && this.qrStage === 'show-offer')
+    this.hostQrBtn.hidden = !(qr && this.qrStage === 'scan-answer')
+    this.modeBtn.textContent = this.pairingMode === 'qr' ? NET_COPY.switchToPairingCode : NET_COPY.switchToQr
   }
 
   private setOpen(open: boolean): void {

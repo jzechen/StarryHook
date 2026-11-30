@@ -278,6 +278,24 @@
       #net-end { margin-top: 10px; }
       #net-error { margin-top: 8px; opacity: .95; }
       #net-error[hidden] { display: none; }
+      /* QR 主流程(票 #76,spec §3.3):大码 ≥屏宽 70%(竖屏);横屏壳(锁定
+         landscape)下方块受物理高度约束,显示边长策略取可用高度(qrRender
+         qrDisplaySizePx 单源)。模块 pixelated 放大保边缘锐利——相机对扫时
+         双线性模糊即不可读;quiet zone 白边由渲染层画进画布(QR_QUIET_MODULES)。
+         展示大码时面板让位(宽度随内容收缩,:has 不支持时回落 304px 裁切,
+         现役 WebView 基线 Chrome 105+ 均支持) */
+      #net-panel:has(#net-qr-view:not([hidden])) { width: auto; max-width: calc(100vw - 48px); }
+      .net-qr-title { margin-top: 8px; }
+      .net-qr-canvas {
+        display: block; margin: 10px auto 0; background: #fff;
+        image-rendering: pixelated;
+      }
+      .net-qr-video {
+        display: block; margin: 10px auto 0; width: 100%; aspect-ratio: 4 / 3;
+        background: #000; object-fit: cover;
+      }
+      #net-qr-status { margin-top: 8px; opacity: .9; text-align: center; }
+      #net-pair-actions { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
       #collection-progress { font-size: 24px; font-weight: normal; color: var(--ui-canvas-accent); }
       #collection-close { margin-left: auto; }
       #collection-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
@@ -452,10 +470,15 @@
         </div>
         <div id="order-feedback" hidden></div><!-- 交付反馈:面板内行内提示,不用 alert -->
       </div>
-      <!-- 联机面板(票 #71,spec §3.2 入口 + §3.3 配对码回退形态):未联机态 =
-           「创建房间」(房主)/「加入房间」(客人)+ 同一 Wi-Fi 提示行;配对 = 两端
-           同构的配对码三步(1 复制我的配对码 → 2 粘贴对方的配对码 → 3 连接);
-           联机中态 = 对方行 + 回显面(最小验证面,非最终 UI,#72 由 HUD 对方区接管)+
+      <!-- 联机面板(票 #71 配对码回退 + 票 #76 QR 主流程,spec §3.2/§3.3):未联机态 =
+           「创建房间」(房主)/「加入房间」(客人)+ 同一 Wi-Fi 提示行;配对态双路径
+           并存——QR 主流程(默认):房主「等待客人加入」offer 大码 →「扫描客人的码」
+           次态,客人相机预览「对准房主的二维码」→ 扫中翻转「让房主扫描此码」answer
+           大码 +「连接中…」;配对码回退(#71 形态逐位保留):两端同构三步(1 复制 →
+           2 粘贴 → 3 连接)。底部动作行 = 双路径共用(扫码钮/返回我的码按次态显隐,
+           切换钮互转路径不拆尝试)。标题(等待客人加入/扫描客人的码/让房主扫描此码)
+           与「创建房间」等动作标签同款 = 静态位;状态行文案由 MultiplayerPanel 写入
+           (netCopy 单源)。联机中态 = 对方行 + 回显面(#72 由 HUD 对方区接管)+
            结束联机/离开房间。连接建立沿面板自动收起(spec §3.3),收起 ≠ 断开 -->
       <div id="net-panel" hidden>
         <div class="panel-head">
@@ -470,22 +493,48 @@
           <div id="net-wifi-hint">需与对方连接同一 Wi-Fi</div>
         </div>
         <div id="net-pairing-view" hidden>
-          <div class="net-step">
-            <div class="shop-section-title">1 复制我的配对码</div>
-            <textarea id="net-my-code" rows="4" readonly></textarea><!-- 我的配对码由组合根生成后写入(房主即时,客人粘贴后) -->
-            <button id="net-copy" type="button" class="pill net-soft">复制</button>
-          </div>
-          <div class="net-step">
-            <div class="shop-section-title">2 粘贴对方的配对码</div>
-            <textarea id="net-their-code" rows="4" placeholder="粘贴对方的配对码"></textarea>
-          </div>
-          <div class="net-step">
-            <div class="shop-section-title">3 连接</div>
-            <div id="net-connect-row">
-              <button id="net-connect" type="button" class="pill net-soft">连接</button>
-              <button id="net-back" type="button" class="pill net-soft">返回</button>
-              <span id="net-status"></span><!-- 状态行:生成中/等待对方/连接中 -->
+          <div id="net-qr-view" hidden>
+            <div id="net-qr-host-show" hidden>
+              <div class="net-qr-title">等待客人加入</div>
+              <canvas id="net-qr-canvas-host" class="net-qr-canvas"></canvas>
             </div>
+            <div id="net-qr-host-scan" hidden>
+              <div class="net-qr-title">扫描客人的码</div>
+              <video id="net-qr-video-host" class="net-qr-video" muted playsinline></video>
+            </div>
+            <div id="net-qr-guest-scan" hidden>
+              <div class="net-qr-title">加入房间</div>
+              <video id="net-qr-video-guest" class="net-qr-video" muted playsinline></video>
+            </div>
+            <div id="net-qr-guest-answer" hidden>
+              <div class="net-qr-title">让房主扫描此码</div>
+              <canvas id="net-qr-canvas-guest" class="net-qr-canvas"></canvas>
+            </div>
+            <div id="net-qr-status"></div><!-- 状态行:请客人扫描此码/对准客人的二维码/对准房主的二维码/连接中… -->
+          </div>
+          <div id="net-code-view" hidden>
+            <div class="net-step">
+              <div class="shop-section-title">1 复制我的配对码</div>
+              <textarea id="net-my-code" rows="4" readonly></textarea><!-- 我的配对码由组合根生成后写入(房主即时,客人粘贴后);QR 态共用同一段码 -->
+              <button id="net-copy" type="button" class="pill net-soft">复制</button>
+            </div>
+            <div class="net-step">
+              <div class="shop-section-title">2 粘贴对方的配对码</div>
+              <textarea id="net-their-code" rows="4" placeholder="粘贴对方的配对码"></textarea>
+            </div>
+            <div class="net-step">
+              <div class="shop-section-title">3 连接</div>
+              <div id="net-connect-row">
+                <button id="net-connect" type="button" class="pill net-soft">连接</button>
+                <span id="net-status"></span><!-- 状态行:生成中/等待对方/连接中 -->
+              </div>
+            </div>
+          </div>
+          <div id="net-pair-actions"><!-- 双路径共用动作行:前两钮按 QR 次态显隐(MultiplayerPanel 写) -->
+            <button id="net-qr-host-scan-btn" type="button" class="pill net-soft" hidden>扫描客人的码</button>
+            <button id="net-qr-host-qr-btn" type="button" class="pill net-soft" hidden>返回我的码</button>
+            <button id="net-pair-mode-btn" type="button" class="pill net-soft">改用复制粘贴配对</button>
+            <button id="net-back" type="button" class="pill net-soft">返回</button>
           </div>
         </div>
         <div id="net-connected-view" hidden>
@@ -493,7 +542,7 @@
           <div id="net-echo"></div><!-- 回显面(最小可弃验证面):hello/frame 收发行,由组合根喂入 -->
           <button id="net-end" type="button" class="pill net-soft">结束联机</button><!-- 初始文案由 MultiplayerPanel 按角色写(结束联机/离开房间) -->
         </div>
-        <div id="net-error" hidden></div><!-- 配对反馈:行内提示(无法识别/失败/超时),不用 alert -->
+        <div id="net-error" hidden></div><!-- 配对反馈:行内提示(无法识别/失败/超时/相机不可用),不用 alert -->
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>

@@ -77,5 +77,7 @@ DOM 面板/顶栏/toast 的 CC0 九宫格件,`border-image` 切片契约与用�
 | --- | --- | --- | --- |
 | `pixi.js` | 场景渲染(ADR-0001) | <https://github.com/pixijs/pixijs> | MIT |
 | `@fontsource/fusion-pixel-12px-proportional-sc` | 字体 npm 分发渠道 | <https://github.com/fontsource/font-files> | 字体文件 OFL-1.1(见上),打包器代码 MIT |
+| `qrcode-generator` | 配对码 → 二维码模块矩阵(票 #76,spec §3.1 单码必装;零依赖纯 JS,选型理由见 `src/net/qrRender.ts`) | <https://github.com/kazuhikoarase/qrcode-generator> | MIT |
+| `jsqr` | 相机帧二维码解码(票 #76 扫码;零运行时依赖,纯 JS 无 WASM;选型理由见 `src/net/qrDecoderWeb.ts`) | <https://github.com/cozmo/jsQR> | Apache-2.0(许可全文:`public/licenses/jsqr-Apache-2.0.txt`;发行包内置的是其压缩产物,无许可头,故随包存全文) |
 
 仅开发期工具(vite / typescript / vitest)不随发行包分发,此处不逐项登记。
