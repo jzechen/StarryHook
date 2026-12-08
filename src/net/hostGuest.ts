@@ -1,8 +1,10 @@
+import type { BarParams } from '../config'
 import { CoreLoop, type InteractionSource } from '../core/coreLoop'
 import type { CoreView } from '../core/coreView'
 import { Rng, deriveSeed } from '../core/rng'
-import type { MapId, Weather } from '../core/types'
-import type { PosPayload } from './protocol'
+import type { FishQuality, MapId, Weather } from '../core/types'
+import { rodSnapshot } from './rodSnapshot'
+import type { PosPayload, RodRenderState } from './protocol'
 
 /**
  * 房主侧客人竿(票 #72,spec #69 §2.1「客人的竿 = 房主侧第二个 CoreLoop 实例」):
@@ -58,9 +60,28 @@ export class HostGuestRod {
     return this.latest?.mapId ?? null
   }
 
-  /** 客人会话得分(frame.guestScore 供给;捕获分流归票 #74,本票恒 0) */
+  /** 客人会话得分(frame.guestScore 供给;捕获沿由组合根分流,spec §2.3) */
   get score(): number {
     return this.rod.score
+  }
+
+  /** 本次捕获的渔获品质(捕获分流落账读数;CoreView 不含经济结算态) */
+  get caughtQuality(): FishQuality {
+    return this.rod.caughtQuality
+  }
+
+  /**
+   * 镜像房主当前竿(spec §1.1 成长只读镜像:客人的竿 = 房主当前装备的竿)。
+   * 组合根每帧以房主竿参数覆盖注入(与「网络位置覆盖」同款的每帧镜像姿态,
+   * 换竿/升级即时跟随,无遗漏调用点)。
+   */
+  setRodParams(params: BarParams): void {
+    this.rod.setRodParams(params)
+  }
+
+  /** 客人竿渲染态快照(帧下行 guest.rod;与房主自己的竿同一映射,spec §2.2) */
+  get renderState(): RodRenderState {
+    return rodSnapshot(this.rod)
   }
 
   /** 网络位置流(30Hz;每帧 update 前覆盖移动) */

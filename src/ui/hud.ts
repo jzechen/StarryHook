@@ -1,15 +1,49 @@
-import type { CoreLoop } from '../core/coreLoop'
+import type { GameMode } from '../core/coreLoop'
 import type { TimedBestStore } from '../core/timedBest'
-import type { EnvState } from '../core/types'
+import type { EnvState, FishDef, FishQuality, LoopPhase } from '../core/types'
+import { fishById } from '../net/rodSnapshot'
+import type { RodRenderState } from '../net/protocol'
 import { envBadgeText } from './envBadgeText'
 import { catchSettlementText } from './roundSettlementText'
 import { topBarScores } from './topBarScores'
 
 /**
- * DOM 覆盖层:得分、最高纪录、倒计时、金币、等级/竿名、环境徽章、装备饵余量、
- * 操作提示、重开/静音按钮。得分/纪录为双轨口径(票 #22 review):随模式走,
- * 限时显示单局得分与限时单局纪录,无限保持会话累计与会话纪录。
+ * HUD 每帧读数(票 #74 结构化收口,spec §2.2):组合根每帧汇总的展平面。
+ * 单人/房主 = CoreLoop 本体(结构化匹配,零适配);客人会话中 = guestHudInput
+ * 的组合读数(本地环境 + frame 镜像竿相与会话得分)——垂钓权威在房主,
+ * 客人本地核心不计分、不垂钓,HUD 消费镜像才有同图事实。
  */
+export interface HudInput {
+  env: EnvState
+  mode: GameMode
+  score: number
+  best: number
+  roundScore: number
+  phase: LoopPhase
+  power: number
+  fish: FishDef | null
+  caughtQuality: FishQuality
+}
+
+/**
+ * 客人屏 HUD 读数(票 #74,spec §2.2 frame.guestScore + §4.2 结算文本同图):
+ * 环境 = 本地核心(季节/昼夜同真实时钟;天气对齐归 #75 world 快照收口),
+ * 得分 = frame.guestScore,竿相/结算文本 = 镜像竿渲染态,纪录恒无
+ * (GLOSSARY「客人零存档」,无限休闲口径:本局 = 会话累计)。
+ */
+export function guestHudInput(env: EnvState, rod: RodRenderState | null, score: number): HudInput {
+  return {
+    env,
+    mode: 'casual',
+    score,
+    best: 0,
+    roundScore: score,
+    phase: rod?.phase ?? 'idle',
+    power: rod?.power ?? 0,
+    fish: rod?.fishId ? fishById(rod.fishId) : null,
+    caughtQuality: rod?.caughtQuality ?? 'normal',
+  }
+}
 export class Hud {
   private scoreEl: HTMLElement
   private bestEl: HTMLElement
@@ -121,17 +155,17 @@ export class Hud {
     this.lastCountdown = text
   }
 
-  update(core: CoreLoop): void {
-    this.setEnv(core.env)
+  update(input: HudInput): void {
+    this.setEnv(input.env)
     // 顶栏得分/纪录双轨口径(票 #22 review 缺口①):两轨随模式走——限时显示
     // 本局得分(roundScore,开局基线差值,归零后定格)与限时单局纪录(timedBest,
     // 只读展示不重复判定);无限保持现状(会话累计 + 会话纪录)。
     // 守卫不变:内容变化才重写 DOM(轨道切换后数值不同自然触发重写)
     const track = topBarScores({
-      mode: core.mode,
-      score: core.score,
-      best: core.best,
-      roundScore: core.roundScore,
+      mode: input.mode,
+      score: input.score,
+      best: input.best,
+      roundScore: input.roundScore,
       timedBest: this.timedBest.best(),
     })
     if (track.score !== this.lastScore) {
@@ -145,12 +179,12 @@ export class Hud {
 
     let hint = ''
     let urgent = false
-    switch (core.phase) {
+    switch (input.phase) {
       case 'idle':
         hint = 'WASD/方向键移动 · 走近钓位,按住 E/空格蓄力,松开抛竿'
         break
       case 'charging':
-        hint = `蓄力 ${Math.round(core.power * 100)}%……松开抛竿!`
+        hint = `蓄力 ${Math.round(input.power * 100)}%……松开抛竿!`
         break
       case 'waiting':
         hint = '等待鱼上钩……(短按不打断,按住可收竿)'
@@ -164,8 +198,8 @@ export class Hud {
         break
       case 'caught':
         // 捕获结算文本(票 #39):文案派生单源 catchSettlementText,银/金星渔获注品质
-        hint = core.fish
-          ? catchSettlementText(core.fish.name, core.fish.score, core.caughtQuality)
+        hint = input.fish
+          ? catchSettlementText(input.fish.name, input.fish.score, input.caughtQuality)
           : '钓到了!'
         break
       case 'escaped':

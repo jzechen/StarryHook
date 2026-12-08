@@ -113,3 +113,41 @@ describe('会话态供给(frame 载荷与跨图渲染判定)', () => {
     expect(rod.view).toBeInstanceOf(CoreLoop)
   })
 })
+
+describe('竿装备镜像(票 #74,spec §1.1 成长只读镜像:客人的竿 = 房主当前装备)', () => {
+  it('setRodParams 透传内核:注入后竿参数与房主当前值一致(绿条手感同源)', () => {
+    const rod = makeRod()
+    const hostParams = { height: 0.32, vUp: 1.6, vDown: 1.3, response: 17, tapBoost: 0.62, bounce: 0.26 }
+    rod.setRodParams(hostParams)
+    expect(rod.view.rodParams).toStrictEqual(hostParams)
+  })
+
+  it('捕获品质透出(捕获分流落账读数;CoreView 无此成员,帧下行补齐)', () => {
+    const rod = makeRod()
+    expect(rod.caughtQuality).toBe('normal')
+    // view 即内核本体(既有装配缝):内核结算沿写入品质,包装层读数随动
+    ;(rod.view as CoreLoop).caughtQuality = 'gold'
+    expect(rod.caughtQuality).toBe('gold')
+  })
+
+  it('renderState:垂钓演出面快照(帧下行 guest.rod 同源,与 rodSnapshot 同形)', () => {
+    const rod = new HostGuestRod({
+      seed: 7,
+      weather: 'sunny',
+      hue: 0,
+      interactionSource: () => ({ kind: 'spot' }),
+    })
+    rod.applyPosition({ mapId: 'village', x: 408, y: 248, facing: 'down' })
+    rod.update(1 / 60, true) // 按下沿 → charging(交互门禁通过)
+    rod.update(1 / 60, true) // 蓄力帧:power 起步累积
+    expect(rod.renderState.phase).toBe('charging')
+    expect(rod.renderState.power).toBeGreaterThan(0)
+    // 松开 → 抛竿:castX/castY 定锚在抛竿瞬间的网络位置(浮标起飞点)
+    rod.update(1 / 60, false)
+    const snap = rod.renderState
+    expect(snap.phase).toBe('waiting')
+    expect(snap.castX).toBe(408)
+    expect(snap.castY).toBe(248)
+    expect(snap.fishId).toBeNull()
+  })
+})

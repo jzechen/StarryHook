@@ -9,6 +9,7 @@ import type { KvStorage } from '../core/kvSnapshot'
 import type { UpdateInput } from '../core/coreLoop'
 import type { SceneTextures } from './textures'
 import { WorldDirector } from './worldDirector'
+import { WorldScene } from './worldScene'
 import type { RemoteGuestRender } from './worldScene'
 import { WORLD_MAPS } from '../world/maps'
 
@@ -520,6 +521,7 @@ describe('WorldDirector:跨图不渲染客人(票 #72,spec §2.4 双端同图互
   const remoteOn = (mapId: 'village' | 'river'): RemoteGuestRender => ({
     mapId,
     hue: 200,
+    bobberOffset: 8,
     view: { px: 300, py: 208, facing: 'down' } as CoreView,
   })
 
@@ -544,5 +546,52 @@ describe('WorldDirector:跨图不渲染客人(票 #72,spec §2.4 双端同图互
     const director = new WorldDirector({ app, textures: fakeTextures(), core, storage: countingKv() })
     director.update(0, DT)
     expect(guestSpriteOnStage(app.stage).visible).toBe(false)
+  })
+})
+
+// —— 垂钓演出接线(票 #74,spec §4.2):本机漂位偏移随会话设置并在换图后保持;
+// ownView 透传场景(客人屏自己的组合视图,本地移动 + 镜像竿相)——
+describe('WorldDirector:垂钓演出接线(票 #74)', () => {
+  it('setBobberOffset 转发当前场景,换图重建场景后仍生效(偏移不随场景重建丢失)', () => {
+    const spy = vi.spyOn(WorldScene.prototype, 'setBobberOffset')
+    try {
+      const core = new CoreLoop(new Rng(1))
+      const director = new WorldDirector({ app: fakeApp(), textures: fakeTextures(), core, storage: countingKv() })
+      director.setBobberOffset(-8)
+      expect(spy).toHaveBeenLastCalledWith(-8)
+      spy.mockClear()
+      // 走入村舍东出口 → 过场换图重建场景:新场景按登记偏移重放
+      core.px = VILLAGE_EAST_IN.x
+      core.py = VILLAGE_EAST_IN.y
+      core.facing = 'right'
+      tick(director, core, 0, DT)
+      let t = DT
+      for (let i = 0; i < 120 && director.inputLocked; i++) {
+        tick(director, core, t, DT)
+        t += DT
+      }
+      expect(director.mapId).toBe('river')
+      expect(spy).toHaveBeenCalledWith(-8)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('update 第 7 参 ownView 透传场景渲染(缺省 = 导演核心本体,单人零改动)', () => {
+    const core = new CoreLoop(new Rng(1))
+    const app = fakeApp()
+    const director = new WorldDirector({ app, textures: fakeTextures(), core, storage: countingKv() })
+    const worldRoot = () => (app.stage as unknown as Container).children[0]!
+    // 缺省:相机跟随核心本体(出生点 72,72)
+    director.update(0, DT)
+    const baseX = worldRoot().position.x
+    // ownView 在远处:相机跟随 ownView(透传生效)
+    const far = { px: 900, py: 300, facing: 'down', phase: 'idle', area: 'pond' } as unknown as CoreView
+    director.update(DT, DT, null, null, false, null, far)
+    const movedX = worldRoot().position.x
+    expect(movedX).not.toBe(baseX)
+    // ownView 缺省回落核心本体
+    director.update(2 * DT, DT)
+    expect(worldRoot().position.x).toBe(baseX)
   })
 })

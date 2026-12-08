@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { TUNE } from '../config'
 import type { CoreView } from '../core/coreView'
 import { MIRROR_INTERP_DELAY_MS, RemoteMirror } from './remoteMirror'
 import type { FramePayload, RenderPos } from './protocol'
@@ -32,8 +33,22 @@ function hostPos(mapId: RenderPos['mapId'], x: number, y = 208, facing: RenderPo
   return { mapId, x, y, facing }
 }
 
-function framePayload(host: RenderPos, hostPhase: FramePayload['hostPhase'] = 'idle'): FramePayload {
-  return { host, hostPhase, guest: null, guestScore: 0 }
+function rodState(phase: FramePayload['hostRod']['phase'] = 'idle'): FramePayload['hostRod'] {
+  return {
+    phase,
+    power: 0.5,
+    bobberDist: 0.5,
+    castX: 408,
+    castY: 248,
+    fishId: null,
+    mg: null,
+    rodParams: { height: 0.28, vUp: 1.4, vDown: 1.15, response: 15, tapBoost: 0.55, bounce: 0.3 },
+    caughtQuality: 'normal',
+  }
+}
+
+function framePayload(host: RenderPos, hostPhase: FramePayload['hostRod']['phase'] = 'idle'): FramePayload {
+  return { host, hostRod: rodState(hostPhase), guest: null, guestScore: 0 }
 }
 
 describe('RemoteMirror:帧缓冲与插值(票 #73,spec §2.6 数字基线)', () => {
@@ -131,9 +146,9 @@ describe('RemoteMirror:帧缓冲与插值(票 #73,spec §2.6 数字基线)', () 
     const mirror = new RemoteMirror(clock.now)
     mirror.push({
       host: hostPos('village', 100, 208, 'left'),
-      hostPhase: 'waiting',
+      hostRod: rodState('waiting'),
       // 故意的「回显」位置:若镜像误消费 guest 段,视图会被带偏
-      guest: { x: 999, y: 999, facing: 'right' },
+      guest: { x: 999, y: 999, facing: 'right', rod: rodState('minigame') },
       guestScore: 120,
     })
     clock.advance(37)
@@ -161,5 +176,93 @@ describe('RemoteMirror:缓冲回收(票 #73:长会话有界)', () => {
     // 时间大幅前进(帧流停了):钳制到末帧
     clock.advance(5_000)
     expect(mirror.view.px).toBe(299)
+  })
+})
+
+describe('RemoteMirror:垂钓演出面(票 #74,spec §4.2「垂钓演出双端同图」)', () => {
+  it('帧携带的竿渲染态进视图:鱼漂(蓄力/远近/抛点)/咬钩鱼种/小游戏/竿参数随帧走', () => {
+    const clock = testClock()
+    const mirror = new RemoteMirror(clock.now)
+    mirror.push({
+      host: hostPos('village', 100, 208, 'down'),
+      hostRod: {
+        phase: 'minigame',
+        power: 0.8,
+        bobberDist: 0.7,
+        castX: 300,
+        castY: 210,
+        fishId: 'wenzhongji',
+        mg: { barY: 0.3, fishY: 0.6, progress: 0.5 },
+        rodParams: { height: 0.32, vUp: 1.6, vDown: 1.3, response: 17, tapBoost: 0.62, bounce: 0.26 },
+        caughtQuality: 'gold',
+      },
+      guest: null,
+      guestScore: 0,
+    })
+    clock.advance(37)
+    const view = mirror.view
+    expect(view.phase).toBe('minigame')
+    expect(view.power).toBe(0.8)
+    expect(view.bobberDist).toBe(0.7)
+    expect(view.castX).toBe(300)
+    expect(view.castY).toBe(210)
+    expect(view.fish?.id).toBe('wenzhongji')
+    expect(view.mg?.barY).toBe(0.3)
+    expect(view.mg?.fishY).toBe(0.6)
+    expect(view.mg?.progress).toBe(0.5)
+    expect(view.rodParams.height).toBe(0.32)
+  })
+
+  it('未收到任何帧的中性缺省:idle、零蓄力、无鱼、竿参数 = 初始手感(TUNE.bar)', () => {
+    const clock = testClock()
+    const mirror = new RemoteMirror(clock.now)
+    const view = mirror.view
+    expect(view.phase).toBe('idle')
+    expect(view.power).toBe(0)
+    expect(view.fish).toBeNull()
+    expect(view.mg).toBeNull()
+    expect(view.rodParams).toStrictEqual(TUNE.bar)
+  })
+
+  it('竿渲染态取插值段前帧(离散态不抢跑),小游戏连续量沿段线性插值', () => {
+    const clock = testClock()
+    const mirror = new RemoteMirror(clock.now)
+    const a = framePayload(hostPos('village', 100), 'minigame')
+    a.hostRod.mg = { barY: 0.2, fishY: 0.4, progress: 0.4 }
+    const b = framePayload(hostPos('village', 150), 'minigame')
+    b.hostRod.mg = { barY: 0.4, fishY: 0.6, progress: 0.6 }
+    mirror.push(a) // t = 1000
+    clock.advance(50)
+    mirror.push(b) // t = 1050
+    clock.advance(75) // 渲染时刻 = 1025(半程)
+    const view = mirror.view
+    expect(view.mg?.barY).toBeCloseTo(0.3, 6)
+    expect(view.mg?.fishY).toBeCloseTo(0.5, 6)
+    expect(view.mg?.progress).toBeCloseTo(0.5, 6)
+  })
+
+  it('段内一侧无小游戏快照:不插值,取段前帧整份(钳制路径不抛错)', () => {
+    const clock = testClock()
+    const mirror = new RemoteMirror(clock.now)
+    const a = framePayload(hostPos('village', 100), 'waiting') // 无 mg
+    const b = framePayload(hostPos('village', 150), 'minigame')
+    b.hostRod.mg = { barY: 0.5, fishY: 0.5, progress: 0.5 }
+    mirror.push(a)
+    clock.advance(50)
+    mirror.push(b)
+    clock.advance(75)
+    const view = mirror.view
+    expect(view.phase).toBe('waiting') // 离散态取段前帧
+    expect(view.mg).toBeNull()
+  })
+
+  it('鱼 id 目录外:fish 中性缺省 null(渲染层按无鱼降级,不抛错)', () => {
+    const clock = testClock()
+    const mirror = new RemoteMirror(clock.now)
+    const f = framePayload(hostPos('village', 100), 'waiting')
+    f.hostRod.fishId = 'no-such-fish'
+    mirror.push(f)
+    clock.advance(37)
+    expect(mirror.view.fish).toBeNull()
   })
 })

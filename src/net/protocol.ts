@@ -1,3 +1,4 @@
+import type { BarParams } from '../config'
 import type { Facing, FishQuality, LoopPhase, MapId } from '../core/types'
 
 /**
@@ -66,13 +67,55 @@ export interface RenderPos {
   facing: Facing
 }
 
-/** frame:20Hz 渲染帧(房主位置/朝向/竿相 + 客人竿渲染态与客人会话得分;
- * 客人自己的位置不在下行——本地权威,无回显,spec §2.2)。
- * hostPhase = 房主竿相(票 #73 最小消费集:客人屏对方区三态状态签)。 */
+/** 小游戏渲染快照(票 #74):渲染层消费的三字段;物理内部量(t/timer/barV/
+ * fishTarget)不过线——客户端预测不做(spec §2.1),快照即演出事实。 */
+export interface MgSnapshot {
+  barY: number
+  fishY: number
+  progress: number
+}
+
+/**
+ * 竿渲染态快照(票 #74,spec §2.2「房主…竿相渲染态 + 客人竿渲染态」):
+ * CoreLoop 垂钓演出面的帧载荷形态——鱼漂(蓄力/远近/抛点)、咬钩「!」、
+ * 小游戏演出(绿条/鱼/进度)与结算文本(鱼种 × 品质)的共同来源。
+ * 房主自己的竿与房主侧客人竿共用同一形状(src/net/rodSnapshot 单向映射)。
+ */
+export interface RodRenderState {
+  phase: LoopPhase
+  /** 蓄力 0..1(蓄力条) */
+  power: number
+  /** 本次抛竿远近 0..1(浮标落点) */
+  bobberDist: number
+  /** 抛竿瞬间的玩家位置(浮标起飞点) */
+  castX: number
+  castY: number
+  /** 当前咬钩的鱼(非垂钓相位 null;小游戏贴图按 id 换装,接收侧经目录还原) */
+  fishId: string | null
+  /** 小游戏渲染快照(非小游戏相位 null) */
+  mg: MgSnapshot | null
+  /** 竿参数(绿条绘制与物理同源;客人竿镜像房主当前装备,spec §1.1) */
+  rodParams: BarParams
+  /** 本次捕获的渔获品质(结算文本注星标;CoreView 无此成员,帧载荷补齐) */
+  caughtQuality: FishQuality
+}
+
+/** frame 客人段:竿锚点位置(渲染客人角色)+ 客人竿渲染态(垂钓演出面)。
+ * 位置来自房主侧第二 CoreLoop 的网络位置覆盖(竿锚点语义,非和解回显——
+ * 客人自己的位置本地权威,消费侧不读)。 */
+export interface GuestFrameSegment {
+  x: number
+  y: number
+  facing: Facing
+  rod: RodRenderState
+}
+
+/** frame:20Hz 渲染帧(房主位置/朝向/竿渲染态 + 客人竿渲染态与客人会话得分;
+ * 客人自己的位置不在下行——本地权威,无回显,spec §2.2)。 */
 export interface FramePayload {
   host: RenderPos
-  hostPhase: LoopPhase
-  guest: { x: number; y: number; facing: Facing } | null
+  hostRod: RodRenderState
+  guest: GuestFrameSegment | null
   guestScore: number
 }
 
@@ -285,13 +328,50 @@ function isIntent(env: Record<string, unknown>): boolean {
   return isObj(p) && isStr(p.kind) && p.kind !== '' && isObj(p.data)
 }
 
+function isMgSnapshot(x: unknown): x is MgSnapshot {
+  return isObj(x) && isNum(x.barY) && isNum(x.fishY) && isNum(x.progress)
+}
+
+function isBarParams(x: unknown): x is BarParams {
+  return (
+    isObj(x) &&
+    isNum(x.height) &&
+    isNum(x.vUp) &&
+    isNum(x.vDown) &&
+    isNum(x.response) &&
+    isNum(x.tapBoost) &&
+    isNum(x.bounce)
+  )
+}
+
+const QUALITY_VALUES: readonly string[] = ['normal', 'silver', 'gold']
+const isQuality = (x: unknown): x is FishQuality =>
+  isStr(x) && (QUALITY_VALUES as readonly string[]).includes(x)
+
+function isRodRenderState(x: unknown): x is RodRenderState {
+  return (
+    isObj(x) &&
+    isPhase(x.phase) &&
+    isNum(x.power) &&
+    isNum(x.bobberDist) &&
+    isNum(x.castX) &&
+    isNum(x.castY) &&
+    (x.fishId === null || (isStr(x.fishId) && x.fishId !== '')) &&
+    (x.mg === null || isMgSnapshot(x.mg)) &&
+    isBarParams(x.rodParams) &&
+    isQuality(x.caughtQuality)
+  )
+}
+
+function isGuestSegment(x: unknown): x is GuestFrameSegment {
+  return isObj(x) && isNum(x.x) && isNum(x.y) && isFacing(x.facing) && isRodRenderState(x.rod)
+}
+
 function isFrame(env: Record<string, unknown>): boolean {
   const p = env.payload
-  if (!isObj(p) || !isRenderPos(p.host) || !isPhase(p.hostPhase) || !isInt(p.guestScore)) return false
+  if (!isObj(p) || !isRenderPos(p.host) || !isRodRenderState(p.hostRod) || !isInt(p.guestScore)) return false
   if (p.guest === null) return true
-  return (
-    isObj(p.guest) && isNum(p.guest.x) && isNum(p.guest.y) && isFacing(p.guest.facing)
-  )
+  return isGuestSegment(p.guest)
 }
 
 function isItemStack(x: unknown): x is ItemStack {

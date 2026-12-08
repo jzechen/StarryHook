@@ -693,6 +693,7 @@ describe('客人角色渲染(票 #72,spec §2.4:房主屏渲染客人角色,外�
     scene.update(fakeCore('idle'), 0.1, 0.016, null, null, false, {
       mapId: 'village',
       hue,
+      bobberOffset: 8,
       view: { px: 300.4, py: 208.6, facing: 'left' } as unknown as CoreView,
     })
     const guest = findLabeled(world(), 'guest-player')
@@ -715,7 +716,7 @@ describe('客人角色渲染(票 #72,spec §2.4:房主屏渲染客人角色,外�
     const { app, world } = fakeApp()
     const scene = new WorldScene(app, fakeTextures(), village)
     const core = fakeCore('idle')
-    const remote = (px: number, py: number): RemoteGuestRender => ({ mapId: 'village', hue, view: { px, py, facing: 'right' } as unknown as CoreView })
+    const remote = (px: number, py: number): RemoteGuestRender => ({ mapId: 'village', hue, bobberOffset: 8, view: { px, py, facing: 'right' } as unknown as CoreView })
     scene.update(core, 0.1, 0.016, null, null, false, remote(100, 100))
     const body = findLabeled(world(), 'guest-body') as unknown as Sprite
     const idleY = body.position.y
@@ -731,7 +732,7 @@ describe('客人角色渲染(票 #72,spec §2.4:房主屏渲染客人角色,外�
     const { app, world } = fakeApp()
     const scene = new WorldScene(app, fakeTextures(), village)
     const core = fakeCore('idle')
-    const remote = (px: number, py: number): RemoteGuestRender => ({ mapId: 'village', hue, view: { px, py, facing: 'down' } as unknown as CoreView })
+    const remote = (px: number, py: number): RemoteGuestRender => ({ mapId: 'village', hue, bobberOffset: 8, view: { px, py, facing: 'down' } as unknown as CoreView })
     scene.update(core, 0.1, 0.016, null, null, false, remote(100, 100))
     scene.update(core, 0.2, 0.016, null, null, false, null) // 摘除
     const body = findLabeled(world(), 'guest-body') as unknown as Sprite
@@ -747,11 +748,160 @@ describe('客人角色渲染(票 #72,spec §2.4:房主屏渲染客人角色,外�
     const { app, world } = fakeApp()
     const scene = new WorldScene(app, fakeTextures(), village)
     const core = fakeCore('idle')
-    const remote = (px: number, py: number): RemoteGuestRender => ({ mapId: 'village', hue, view: { px, py, facing: 'down' } as unknown as CoreView })
+    const remote = (px: number, py: number): RemoteGuestRender => ({ mapId: 'village', hue, bobberOffset: 8, view: { px, py, facing: 'down' } as unknown as CoreView })
     for (let f = 0; f < 4; f++) scene.update(core, f * 0.016, 0.016, null, null, false, remote(100 + f, 100))
     const total = () => graphicsNodes(world()).reduce((sum, g) => sum + g.context.instructions.length, 0)
     const baseline = total()
     for (let f = 4; f < 204; f++) scene.update(core, f * 0.016, 0.016, null, null, false, remote(100 + f, 100))
     expect(total()).toBe(baseline)
+  })
+})
+
+// —— 垂钓演出双端同图(票 #74,spec §4.2:漂位横向固定错开,远端垂钓演出) ——
+
+/** 远端垂钓渲染入参:全量 CoreView 视图(与帧下行竿渲染态同构) */
+function remoteFishing(phase: LoopPhase, over: Partial<CoreView> = {}): RemoteGuestRender {
+  return {
+    mapId: 'village',
+    hue: 200,
+    bobberOffset: 8,
+    view: {
+      px: 408,
+      py: 248,
+      facing: 'down',
+      phase,
+      area: 'pond',
+      power: 0.5,
+      bobberDist: 0.5,
+      castX: 408,
+      castY: 248,
+      fish: FISH[0]!,
+      mg: phase === 'minigame' ? { t: 0, timer: 0, barY: 0.4, barV: 0, fishY: 0.5, fishTarget: 0.5, progress: 0.5 } : null,
+      rodParams: { height: 0.2, speed: 0.3 },
+      ...over,
+    } as unknown as CoreView,
+  }
+}
+
+describe('远端垂钓演出(票 #74,spec §4.2「垂钓演出双端同图」)', () => {
+  it('漂位横向错开:同一抛点下远端 +8 / 本机 −8,双浮标横向恰差 16px', () => {
+    const { app, world } = fakeApp()
+    const scene = new WorldScene(app, fakeTextures(), village)
+    scene.setBobberOffset(-8)
+    const core = fakeCore('waiting')
+    core.castX = 408
+    core.castY = 248
+    const remote = remoteFishing('waiting', { castX: 408, castY: 248, bobberDist: 0.5 })
+    // 预热:抛竿飞行动画走完(浮标落到定锚点),两浮标同处静止态
+    for (let f = 0; f < 20; f++) scene.update(core, f * 0.016, 0.016, null, null, false, remote)
+    const own = findLabeled(world(), 'bobber')
+    const remoteBobber = findLabeled(world(), 'remote-bobber')
+    expect(own.visible).toBe(true)
+    expect(remoteBobber.visible).toBe(true)
+    // 错开量 = 两端偏移常量之差(|−8 − +8| = 16);y 轴同公式同相位,不产生错位
+    expect(remoteBobber.x - own.x).toBe(16)
+    expect(remoteBobber.y).toBe(own.y)
+  })
+
+  it('单人(未设偏移)浮标不位移:缺省偏移 0,既有渲染逐位不变', () => {
+    const { app, world } = fakeApp()
+    const scene = new WorldScene(app, fakeTextures(), village)
+    const core = fakeCore('waiting')
+    core.castX = 408
+    core.castY = 248
+    for (let f = 0; f < 20; f++) scene.update(core, f * 0.016, 0.016)
+    // 与带偏移渲染对照:同参数下偏移 0 的浮标 x = 偏移 −8 的浮标 x + 8
+    const { app: app2, world: world2 } = fakeApp()
+    const scene2 = new WorldScene(app2, fakeTextures(), village)
+    scene2.setBobberOffset(-8)
+    for (let f = 0; f < 20; f++) scene2.update(core, f * 0.016, 0.016)
+    const plain = findLabeled(world(), 'bobber')
+    const shifted = findLabeled(world2(), 'bobber')
+    expect(plain.x - shifted.x).toBe(8)
+  })
+
+  it('等待/咬钩期远端浮标可见,结算停留仍可见(与本人同款显隐口径)', () => {
+    const { app, world } = fakeApp()
+    const scene = new WorldScene(app, fakeTextures(), village)
+    const own = fakeCore('idle')
+    for (const phase of ['waiting', 'bite', 'caught', 'escaped'] as const) {
+      scene.update(own, 0.5, 0.016, null, null, false, remoteFishing(phase))
+      expect(findLabeled(world(), 'remote-bobber').visible).toBe(true)
+    }
+    for (const phase of ['idle', 'charging'] as const) {
+      scene.update(own, 0.5, 0.016, null, null, false, remoteFishing(phase))
+      expect(findLabeled(world(), 'remote-bobber').visible).toBe(false)
+    }
+  })
+
+  it('远端咬钩「!」随远端相位显隐,锚在远端浮标上方', () => {
+    const { app, world } = fakeApp()
+    const scene = new WorldScene(app, fakeTextures(), village)
+    const own = fakeCore('idle')
+    scene.update(own, 0.2, 0.016, null, null, false, remoteFishing('bite'))
+    const bang = findLabeled(world(), 'remote-bang')
+    expect(bang.visible).toBe(true)
+    const bobber = findLabeled(world(), 'remote-bobber')
+    expect(bang.y).toBeLessThan(bobber.y)
+    scene.update(own, 0.3, 0.016, null, null, false, remoteFishing('waiting'))
+    expect(findLabeled(world(), 'remote-bang').visible).toBe(false)
+  })
+
+  it('远端蓄力条随远端蓄力绘制(世界层,随远端角色位)', () => {
+    const { app, world } = fakeApp()
+    const scene = new WorldScene(app, fakeTextures(), village)
+    const own = fakeCore('idle')
+    scene.update(own, 0.1, 0.016, null, null, false, remoteFishing('charging', { power: 0.6 }))
+    const bar = findLabeled(world(), 'remote-charge-bar') as Graphics
+    expect(bar.context.instructions.length).toBeGreaterThan(0)
+    scene.update(own, 0.2, 0.016, null, null, false, remoteFishing('idle'))
+    expect((findLabeled(world(), 'remote-charge-bar') as Graphics).context.instructions.length).toBe(0)
+  })
+
+  it('远端小游戏面板镜像到屏幕左侧(自己的在右,双方同开不重叠)', () => {
+    const { app, ui } = fakeApp()
+    const scene = new WorldScene(app, fakeTextures(), village)
+    const own = fakeCore('idle')
+    scene.update(own, 0.1, 0.016, null, null, false, remoteFishing('minigame'))
+    const track = findLabeled(ui(), 'remote-mg-track')
+    expect(track.visible).toBe(true)
+    // 本机轨道右缘贴屏右(480−40),远端轨道整体在屏幕左侧(x + 宽 ≤ 48)
+    expect(track.x + track.width).toBeLessThanOrEqual(48)
+    scene.update(own, 0.2, 0.016, null, null, false, remoteFishing('waiting'))
+    expect(findLabeled(ui(), 'remote-mg-track').visible).toBe(false)
+  })
+
+  it('远端捕获沿在远端浮标处起水花(结算演出同图)', () => {
+    const { app, world } = fakeApp()
+    const scene = new WorldScene(app, fakeTextures(), village)
+    const own = fakeCore('idle')
+    // 稳定在 waiting,再翻 caught:捕获沿恰起一蓬
+    scene.update(own, 0.1, 0.016, null, null, false, remoteFishing('waiting'))
+    scene.update(own, 0.2, 0.016, null, null, false, remoteFishing('caught'))
+    const splash = findLabeled(world(), 'remote-splash')
+    expect(splash.visible).toBe(true)
+    expect(splash.children.some(c => c.visible)).toBe(true)
+  })
+
+  it('远端垂钓演出逐帧重画不泄漏:200 帧指令总数稳定(浮标/蓄力条/小游戏全开)', () => {
+    const { app, world } = fakeApp()
+    const scene = new WorldScene(app, fakeTextures(), village)
+    const core = fakeCore('waiting')
+    const remote = remoteFishing('minigame')
+    const total = () => graphicsNodes(world()).reduce((sum, g) => sum + g.context.instructions.length, 0)
+    for (let f = 0; f < 4; f++) scene.update(core, f * 0.016, 0.016, null, null, false, remote)
+    const baseline = total()
+    for (let f = 4; f < 204; f++) scene.update(core, f * 0.016, 0.016, null, null, false, remote)
+    expect(total()).toBe(baseline)
+  })
+
+  it('远端缺省(无 remote)时垂钓演出件全部隐藏:场景树干净', () => {
+    const { app, world, ui } = fakeApp()
+    const scene = new WorldScene(app, fakeTextures(), village)
+    scene.update(fakeCore('idle'), 0.1, 0.016)
+    expect(findLabeled(world(), 'remote-bobber').visible).toBe(false)
+    expect(findLabeled(world(), 'remote-bang').visible).toBe(false)
+    expect(findLabeled(world(), 'remote-charge-bar').visible).toBe(false)
+    expect(findLabeled(ui(), 'remote-mg-track').visible).toBe(false)
   })
 })

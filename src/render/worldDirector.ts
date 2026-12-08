@@ -74,6 +74,8 @@ export class WorldDirector {
   private lastSaved: PlayerPositionSnapshot | null = null
   /** 落盘门禁总开关(票 #72:客人会话零落盘,spec §3.2「外观偏好除外」) */
   private persistEnabled = true
+  /** 本机漂位横向偏移(票 #74,spec §4.2):换图重建场景后按此重放 */
+  private ownBobberOffset = 0
   /** 常驻世界之上的屏空间容器(登记序 = 层序;applyWarp 重建场景后按序复位) */
   private readonly pinned: Container[] = []
 
@@ -152,6 +154,12 @@ export class WorldDirector {
      * 跨图裁决在此——客人 mapId 与当前场景一致才传入场景,否则按 null 隐藏。
      */
     remote?: RemoteGuestRender | null,
+    /**
+     * 本机玩家的渲染视图覆盖(票 #74,spec §2.1):单人/房主缺省 = 核心本体;
+     * 客人会话中 = 本地移动 + 镜像竿相的组合视图(GuestRodMirror.ownView)——
+     * 场景只认 CoreView,垂钓演出面随组合视图走,角色位置仍本地权威。
+     */
+    ownView?: CoreView,
   ): void {
     const action = this.transition.update(dt)
     if (action === 'switch' && this.transition.warp) this.applyWarp(this.transition.warp)
@@ -179,7 +187,18 @@ export class WorldDirector {
     // 双保险——过场是本层的职责,门禁在本层收口)
     // 远端客人(票 #72):跨图不渲染——mapId 比对单点在导演,场景只认同图供给
     const guestInView = remote && remote.mapId === this.mapIdValue ? remote : null
-    this.scene.update(this.core, t, dt, promptState, this.transition.locked ? null : warpPrompt, chestActive, guestInView)
+    // 本机视图覆盖(票 #74):客人屏传组合视图,其余传核心本体(缺省)
+    this.scene.update(ownView ?? this.core, t, dt, promptState, this.transition.locked ? null : warpPrompt, chestActive, guestInView)
+  }
+
+  /**
+   * 本机漂位横向偏移(票 #74,spec §4.2「漂位按玩家横向固定错开」):随会话
+   * 建立/拆除由组合根设置;换图重建场景(过场/客人进场)后按登记值重放,
+   * 偏移不随场景重建丢失。单人未设置(0)= 既有渲染逐位不变。
+   */
+  setBobberOffset(px: number): void {
+    this.ownBobberOffset = px
+    this.scene.setBobberOffset(px)
   }
 
   /**
@@ -203,6 +222,8 @@ export class WorldDirector {
     // 朝向保持行进方向:core.facing 不动(spec §1.4)
     this.core.setWater(deriveWaterArea(warp.target, warp.tx, warp.ty))
     this.scene = new WorldScene(this.app, this.textures, next, this.chestIsOpen)
+    // 漂位横向偏移随场景重建重放(票 #74:登记值不因换图丢失)
+    this.scene.setBobberOffset(this.ownBobberOffset)
     this.app.stage.addChild(this.overlay) // 新场景压顶后,遮罩重新置顶
     // 常驻顶层容器(演出层)随之复位:新场景树也追加在它们之上,仅遮罩复位不够
     for (const container of this.pinned) this.app.stage.addChild(container)
@@ -224,6 +245,8 @@ export class WorldDirector {
       this.scene.destroy()
       this.mapIdValue = 'village'
       this.scene = new WorldScene(this.app, this.textures, WORLD_MAPS.village, this.chestIsOpen)
+      // 漂位横向偏移随场景重建重放(票 #74)
+      this.scene.setBobberOffset(this.ownBobberOffset)
       this.app.stage.addChild(this.overlay)
       for (const container of this.pinned) this.app.stage.addChild(container)
       // 直落 = 入图:场景横幅与 BGM 起播沿同点通知(与过场 arrived 同缝)

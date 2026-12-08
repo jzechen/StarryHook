@@ -32,7 +32,10 @@ import { helloGate } from './net/helloGate'
 import { APPEARANCE_HUES, loadAppearanceHue, saveAppearanceHue } from './net/guestAppearance'
 import { HostGuestRod } from './net/hostGuest'
 import { RemoteMirror } from './net/remoteMirror'
+import { GuestRodMirror } from './net/guestRodMirror'
+import { rodSnapshot } from './net/rodSnapshot'
 import { NET_COPY } from './net/netCopy'
+import { BOBBER_OFFSET_GUEST, BOBBER_OFFSET_HOST } from './render/worldScene'
 import { MultiplayerPanel, type NetPairingPorts } from './ui/multiplayerPanel'
 import { OpponentZone, opponentStatusText } from './ui/opponentZone'
 import { interactionLabel, interactionPromptText, nearestInteraction, parseInteractionSpots } from './world/interactions'
@@ -50,7 +53,7 @@ import { collectionToasts, snapshotOf } from './ui/collectionToastPolicy'
 import { countdownBadgeText } from './ui/countdownBadgeText'
 import { baitEffectSource, buyBaitOutcome, deliverOrderOutcome, equippedBaitView, grantChestLoot, grantLoot, sellFishOutcome } from './ui/economyWiring'
 import { BackpackPanel } from './ui/backpackPanel'
-import { Hud } from './ui/hud'
+import { Hud, guestHudInput } from './ui/hud'
 import { ModePanel } from './ui/modePanel'
 import { OrderPanel } from './ui/orderPanel'
 import { MuteStore } from './ui/muteStore'
@@ -179,6 +182,11 @@ async function main(): Promise<void> {
     storage,
     key: 'starryhook:storage',
   })
+  // 客人会话包(票 #74,spec §1.2/§2.3「渔获/背包分属;客人背包是会话态」):
+  // 包实体 = 房主侧会话态 store——不注入持久化即纯内存,客人离场即散(随
+  // netEndSession 一并丢弃);捕获分流的落账点在 ticker 客人竿捕获沿,
+  // 意图(售卖/订单/寄存)消费归票 #75 执行器。
+  const guestPack = new BackpackStore(FISH.map(f => f.id), collectibleIds)
   // 公告板(票 #55,spec 内容扩充「公告板与订单」):当前订单一单(队列制),
   // 订单轮转走独立派生种子的 Rng(sessionOrderRng,与品质旁路同构,主序列一个
   // draw 不动);kv 持久化跨会话保留(独立键),损坏按重出首单降级。
@@ -279,6 +287,8 @@ async function main(): Promise<void> {
   const NET_FRAME_INTERVAL_MS = 50
   // 客人位置上行节拍(spec §2.6:30Hz;warp 的 mapId 随位置流上报)
   const NET_POS_INTERVAL_MS = 33
+  // 客人动作键电平上行节拍(spec §2.6:30Hz;房主侧按电平自行推导边沿)
+  const NET_INPUT_INTERVAL_MS = 33
   // reject 投递窗口:发完 reject 留一拍再拆线(reliable+ordered 上先送达再关闭)
   const NET_REJECT_CLOSE_DELAY_MS = 300
 
@@ -286,17 +296,24 @@ async function main(): Promise<void> {
   let netTransport: NetTransport | null = null
   let netFrameTimer: ReturnType<typeof setInterval> | null = null
   let netPosTimer: ReturnType<typeof setInterval> | null = null
+  let netInputTimer: ReturnType<typeof setInterval> | null = null
   let netRejectTimer: ReturnType<typeof setTimeout> | null = null
   // 房主侧客人竿(热插拔:hello 放行时装配,断开/重开时摘除,房主世界不停)
   let netHostGuest: HostGuestRod | null = null
   /** 客人侧房主快照镜像(票 #73:双快照插值 ~100ms,会话级装配/摘除) */
   let netMirror: RemoteMirror | null = null
+  /** 客人侧自己的竿镜像(票 #74:frame.guest.rod 最新样本,镜像相位门禁读数) */
+  let netGuestRodMirror: GuestRodMirror | null = null
   /** 客人最新位置流(30Hz;interact 查询与跨图渲染判定的组合根读数) */
   let netGuestPos: PosPayload | null = null
   /** 客人会话进行中(客人侧:已进场,移动本地权威 + 零落盘) */
   let netGuestActive = false
   /** 客人已受欢迎但未进场(垂钓/过场/面板中等待 idle 就绪,同「仅 idle」门纪律) */
   let netPendingGuestEnter = false
+  /** 客人动作键电平(ticker 聚合信号;30Hz 上行 + 变化沿即发共读) */
+  let netGuestHolding = false
+  /** 最近一次已上行电平(变化沿比对基准) */
+  let netGuestSentHolding = false
   let netOnSessionOpened: ((transport: NetTransport, role: NetRole) => void) | null = null
 
   const netEndSession = (): void => {
@@ -308,19 +325,30 @@ async function main(): Promise<void> {
       clearInterval(netPosTimer)
       netPosTimer = null
     }
+    if (netInputTimer !== null) {
+      clearInterval(netInputTimer)
+      netInputTimer = null
+    }
     if (netRejectTimer !== null) {
       clearTimeout(netRejectTimer)
       netRejectTimer = null
     }
     if (netGuestActive || netPendingGuestEnter) {
       // 客人退场:恢复本机落盘(spec §3.2 客人零落盘只在会话内生效;断开屏归 #77)
-      if (netGuestActive) director.exitGuestSession()
+      if (netGuestActive) {
+        director.exitGuestSession()
+        director.setBobberOffset(0) // 单人漂位无偏移(缺省逐位一致)
+      }
       netGuestActive = false
       netPendingGuestEnter = false
     }
     netHostGuest = null
     netMirror = null
+    netGuestRodMirror = null
     netGuestPos = null
+    netGuestHolding = false
+    netGuestSentHolding = false
+    prevGuestPhase = 'idle'
     netTransport?.close()
     netTransport = null
     netPc?.close()
@@ -389,13 +417,15 @@ async function main(): Promise<void> {
     endSession: netEndSession,
   }
 
-  // world 快照的最小构建(回显面用;真实快照构建与「变更即发」单点归票 #72 执行器)
+  // world 快照(票 #74 收口捕获分流相关字段:图鉴共享登记 + 客人会话包;
+  // 「变更即发」的挂点暂在客人竿捕获沿,执行器与脏标单点归票 #75 收口——
+  // 届时订单/双方背包/储物箱/宝箱/饵等剩余字段的接线一并归位)
   const netWorldSnapshot = (): WorldSnapshot => ({
     coins: wallet.coins(),
-    collection: [],
+    collection: collection.collectedIds(),
     orders: [],
     backpack: [],
-    guestBackpack: [],
+    guestBackpack: guestPack.entries().map(e => ({ id: e.fishId, quality: e.quality, count: e.count })),
     storage: [],
     guestOpenedChests: [],
     baitCounts: {},
@@ -455,6 +485,9 @@ async function main(): Promise<void> {
       transport.send(netMessage('hello', { v: GAME_VERSION, appearance: { hue: loadAppearanceHue(storage) } }))
       // 房主快照镜像(票 #73,spec §2.6):20Hz frame 入缓冲,渲染时刻 = 时钟 − 100ms
       netMirror = new RemoteMirror()
+      // 自己的竿镜像(票 #74):frame.guest.rod 最新样本 = 客人屏垂钓演出事实
+      // 与本地门禁(垂钓锁移动/浮签/自动切水)的镜像相位读数
+      netGuestRodMirror = new GuestRodMirror()
       let welcomed = false
       transport.onMessage(msg => {
         if (netTransport !== transport) return
@@ -475,7 +508,10 @@ async function main(): Promise<void> {
           netPendingGuestEnter = true
           return
         }
-        if (msg.type === 'frame') netMirror?.push(msg.payload)
+        if (msg.type === 'frame') {
+          netMirror?.push(msg.payload)
+          netGuestRodMirror?.push(msg.payload)
+        }
       })
     } else {
       let hellos = 0
@@ -511,29 +547,31 @@ async function main(): Promise<void> {
           weather: core.weather, // 天气显式对齐房主(spec §2.1:世界只有一份天气)
           hue: msg.payload.appearance.hue,
           // interact 查询绑客人最新位置(钓位半径 24px vs 30Hz ≈2.3px/帧,无误拒);
-          // holding 电平上行归票 #74——本票来源查得到、按不下去
+          // holding 电平上行本票已接(spec §2.2 input 30Hz,见 netInputTimer)
           interactionSource: () => {
             if (!netGuestPos) return null
             const target = nearestInteraction(interactionsOf(netGuestPos.mapId), netGuestPos.x, netGuestPos.y)
             return target?.kind === 'spot' ? { kind: 'spot', spotMul: target.spotMul } : null
           },
         })
+        // 漂位横向错开(票 #74,spec §4.2):房主机自己 −8 / 对方(客人)+8
+        director.setBobberOffset(BOBBER_OFFSET_HOST)
         transport.send(netMessage('welcome', { world: netWorldSnapshot() }))
         // 会话建立沿(spec §3.3):面板收起 + 双端 toast「客人已加入」
         netPanel.onSessionOpened('host')
         netFrameTimer = setInterval(() => {
           if (netTransport !== transport) return
-          // 下行快照构造(票 #73,验收「客人位置不出现在下行帧」的构造侧验证):
-          // host 段唯一来源 = 房主本机权威态(core + 本图 mapId),guest 段唯一
-          // 来源 = 客人竿渲染态(房主侧第二 CoreLoop 视图,竿锚点语义)——客人
-          // 上报的 pos 流(netGuestPos)从不进下行帧,本地权威无回显无和解
-          // (spec §2.2);消费侧同验证见 RemoteMirror(只读 host 段)。
+          // 下行快照构造(票 #73/#74,验收「客人位置不出现在下行帧」的构造侧验证):
+          // host 段唯一来源 = 房主本机权威态(core + 本图 mapId + 房主竿演出面),
+          // guest 段唯一来源 = 客人竿渲染态(房主侧第二 CoreLoop 视图,竿锚点
+          // 语义 + 竿演出面)——客人上报的 pos 流(netGuestPos)从不进下行帧,
+          // 本地权威无回显无和解(spec §2.2);消费侧同验证见 RemoteMirror/GuestRodMirror。
           const view = netHostGuest?.view
           transport.send(
             netMessage('frame', {
               host: { mapId: director.mapId, x: core.px, y: core.py, facing: core.facing },
-              hostPhase: core.phase,
-              guest: view ? { x: view.px, y: view.py, facing: view.facing } : null,
+              hostRod: rodSnapshot(core),
+              guest: view ? { x: view.px, y: view.py, facing: view.facing, rod: netHostGuest!.renderState } : null,
               guestScore: netHostGuest?.score ?? 0,
             }),
           )
@@ -567,6 +605,8 @@ async function main(): Promise<void> {
   // (倒计时 tick 的跨秒边沿判定需要上一帧值,同 prevPhase/prevRoundActive 姿态)
   let footstepAccum = 0
   let prevTimeRemaining = core.timeRemaining
+  // 客人竿相位基准(票 #74):房主侧第二 CoreLoop 的捕获沿判定消费(同 prevPhase 姿态)
+  let prevGuestPhase: LoopPhase = 'idle'
 
   // —— 交互点系统(票 #36,spec §2.1–2.3):物件层声明 → 触发判定 → 动作 ——
   // 解析交互点(钓位/摊位;note 等后续票 kind 不在本票解析范围);
@@ -589,6 +629,14 @@ async function main(): Promise<void> {
   // 不因各自取值时机不同而打架(核心门禁在 core.update 内消费的即本帧值)
   let nearestTarget: ReturnType<typeof nearestInteraction> = null
   const anyPanelOpen = (): boolean => openPanel() !== null
+  /**
+   * 本机垂钓门禁相位(票 #74,spec §2.1「垂钓锁移动本地按镜像相位执行」):
+   * 客人会话中 = 镜像竿相(frame.guest.rod 最新样本,垂钓权威在房主);单人/
+   * 房主 = 本地核心相位。本地 UI 门禁(移动锁/浮签/触控钮签/自动切水)统一
+   * 消费此读数——客人本地核心自身恒 idle,不另行判。
+   */
+  const rodPhase = (): LoopPhase =>
+    netGuestActive && netGuestRodMirror !== null ? netGuestRodMirror.phase : core.phase
   // 移动触控(票 #78,spec §6):DOM 控件层——固定虚拟摇杆(方向分量,死区 10px/
   // 行程 44px)+ 右下动作钮(蓄力 = 按住,复用既有 holding 通道,与桌面端语义
   // 逐位一致);触摸只走控件层,画布点按无动作。浮签随最近交互点变文案
@@ -598,7 +646,7 @@ async function main(): Promise<void> {
   const touchControls = new TouchControls({
     panelOpen: anyPanelOpen,
     actionLabel: () =>
-      !director.inputLocked && core.phase === 'idle' && nearestTarget
+      !director.inputLocked && rodPhase() === 'idle' && nearestTarget
         ? interactionLabel(nearestTarget.kind)
         : null,
     storage,
@@ -677,11 +725,28 @@ async function main(): Promise<void> {
     const holding = mouseHold || keys.has('Space') || keys.has('KeyE') || touch.holding
     const pressed = holding && !prevHolding
     prevHolding = holding
-    // 范围内最近交互点(本帧单源);面板打开时世界交互全歇(浮签全隐、无动作);
-    // 客人会话中世界动作全歇(票 #72:垂钓/意图上行归 #74/#75,本地面板与
-    // 世界动作按「零可变世界态」口径禁用,浮签全隐)
+    // 客人动作键电平上行(票 #74,spec §2.2 input {holding} 30Hz):电平聚合
+    // 单源在本地(与桌面端同款 holding 信号);变化沿即发——33ms 采样会吞掉
+    // <33ms 的短按(小游戏「连点」),按下/松开两沿即发保证到达,电平语义不变
+    // (房主侧按电平推导边沿);30Hz 心跳在 netInputTimer
+    netGuestHolding = holding
+    if (netGuestActive && netTransport !== null && holding !== netGuestSentHolding) {
+      netGuestSentHolding = holding
+      netTransport.send(netMessage('input', { holding }))
+    }
+    // 范围内最近交互点(本帧单源);面板打开时世界交互全歇(浮签全隐、无动作)。
+    // 客人会话中恢复供给(票 #74,spec §2.1:浮签/触控钮签/钓位自动切水按
+    // 镜像相位恢复)——但本地核心的交互来源仍恒 null(垂钓权威在房主侧客人竿),
+    // 世界动作(摊位/宝箱/叙物)与会话禁开口径维持(#72,本地面板/经济归 #75)
     const panelOpen = anyPanelOpen()
-    nearestTarget = panelOpen || netGuestActive ? null : nearestInteraction(interactionsOf(director.mapId), core.px, core.py)
+    nearestTarget = panelOpen ? null : nearestInteraction(interactionsOf(director.mapId), core.px, core.py)
+
+    // 客人垂钓锁移动(票 #74,spec §2.1):镜像竿相非 idle 时方向分量清零——
+    // 移动权威在本地,锁相来自房主侧第二 CoreLoop 的渲染态(带一个 RTT,可接受)
+    if (netGuestActive && rodPhase() !== 'idle') {
+      dx = 0
+      dy = 0
+    }
 
     // 过场中输入锁定(票 #35):组合根停止喂输入,核心停在 idle——
     // 核心循环不感知过场;位置冻结,存档门禁同样跳过(worldDirector 内判)
@@ -705,9 +770,36 @@ async function main(): Promise<void> {
     // (现身沿/同步累计/捕获沿结算都在追踪器内,场景图标显隐随其 active 供给)
     fishingChest.update(core, dt)
 
-    // 房主侧客人竿(票 #72,spec §2.1):网络位置覆盖后再推进(位置流在
-    // onMessage 已 applyPosition;每帧覆盖 + 零移动 update,热插拔不暂停世界)
-    netHostGuest?.update(dt)
+    // 房主侧客人竿(票 #72/#74,spec §2.1):先镜像房主当前竿(spec §1.1 成长
+    // 只读镜像,每帧覆盖注入),再以客人上行电平推进(位置流在 onMessage 已
+    // applyPosition;每帧覆盖 + 零移动 update,热插拔不暂停世界)
+    if (netHostGuest) {
+      netHostGuest.setRodParams(core.rodParams)
+      netHostGuest.update(dt, netGuestHolding)
+      // 客人竿捕获沿(票 #74,spec §2.3 捕获分流:结算在房主)——图鉴共享登记
+      // (世界进度;大满贯/新收录演出双方同看的房主侧半边),渔获入客人会话包
+      // (离场即散,#75 消费),金币无入账(现行经济捕获不入账,#39),客人捕获
+      // 不给任何人加经验(不触 progression,spec §1.1)
+      const gv = netHostGuest.view
+      if (gv.phase === 'caught' && prevGuestPhase !== 'caught' && gv.fish) {
+        const before = snapshotOf(collection, gv.fish.id)
+        collection.recordCatch(gv.fish.id)
+        const decision = collectionToasts(before, snapshotOf(collection, gv.fish.id))
+        if (decision.newEntry) {
+          toasts.show('new-entry')
+          sfx.play(sfxForEvent('new-entry'))
+        }
+        if (decision.grandSlam) {
+          grandSlam.start()
+          sfx.play(sfxForEvent('grand-slam'))
+          collection.acknowledgeCompletion()
+        }
+        guestPack.addFish(gv.fish.id, netHostGuest.caughtQuality)
+        // world 变更即发(暂挂捕获沿:执行器与脏标单点归 #75,届时整体收编)
+        netTransport?.send(netMessage('world', netWorldSnapshot()))
+      }
+      prevGuestPhase = gv.phase
+    }
 
     // 动作键按下边沿 → 意图(关闭口径优先):关面板 / 摊位开商店 / 储物箱开转移
     // 面板 / 宝箱一次性开启 / 公告板开订单面板 / 叙事物读彩蛋;钓位蓄力抛竿不经
@@ -739,25 +831,27 @@ async function main(): Promise<void> {
       }
     }
 
-    // 钓位走近自动切所属水域(仅 idle;setWater 核心门禁保留,票 #15 禁切口径零改动;
-    // 水域来源 = 钓位物件 area 属性;图级兜底推导已随 #35 并入(deriveWaterArea,
-    // 组合根开机/换图落位时调用),此处只做钓位级精修)
+    // 钓位走近自动切所属水域(仅垂钓门禁 idle;setWater 核心门禁保留,票 #15
+    // 禁切口径零改动;水域来源 = 钓位物件 area 属性;图级兜底推导已随 #35 并入
+    // (deriveWaterArea,组合根开机/换图落位时调用),此处只做钓位级精修。
+    // 客人会话中按镜像相位恢复供给(票 #74):切的是本地核心水域(客人屏
+    // 水色演出),不影响房主侧权威)
     if (
       !panelOpen &&
       !director.inputLocked &&
-      core.phase === 'idle' &&
+      rodPhase() === 'idle' &&
       nearestTarget?.kind === 'spot' &&
       nearestTarget.area !== undefined &&
       core.area !== nearestTarget.area
     ) {
       core.setWater(nearestTarget.area)
     }
-    // 交互浮签供给(idle ∧ 无面板 ∧ 范围内有交互点):渲染层另有非 idle 兜底;
-    // 钓位名进浮签(票 #38,spec §3:「深湾 · 抛竿」),其余 kind 沿动作短词。
-    // 已开宝箱不供给浮签(票 #41):空箱外观即状态,「开启」浮签不再误导
+    // 交互浮签供给(垂钓门禁 idle ∧ 无面板 ∧ 范围内有交互点):渲染层另有非
+    // idle 兜底;钓位名进浮签(票 #38,spec §3:「深湾 · 抛竿」),其余 kind 沿
+    // 动作短词。已开宝箱不供给浮签(票 #41):空箱外观即状态,「开启」浮签不再误导
     const chestOpened = nearestTarget?.kind === 'chest' && chests.isOpen(nearestTarget.chestId ?? '')
     const promptState =
-      core.phase === 'idle' && nearestTarget && !chestOpened
+      rodPhase() === 'idle' && nearestTarget && !chestOpened
         ? { x: nearestTarget.x, y: nearestTarget.y, label: interactionPromptText(nearestTarget) }
         : null
     // 出口接近浮签(票 #46,spec 术语「出口」):被动无键帽「东 · 河谷 →」,
@@ -765,16 +859,18 @@ async function main(): Promise<void> {
     // 门禁:idle ∧ 无面板 ∧ 非过场(垂钓循环与过场中不显);有交互签则让位
     // (出口旁的路牌签优先,二者不叠加);过场中由 director 侧再兜一层底
     const warpHint =
-      !panelOpen && !director.inputLocked && core.phase === 'idle' && !promptState
+      !panelOpen && !director.inputLocked && rodPhase() === 'idle' && !promptState
         ? warpHintAt(WORLD_MAPS[director.mapId], core.px, core.py)
         : null
     // 客人就绪进场(票 #72,spec §2.4):welcome 已到、等「idle ∧ 无面板 ∧
-    // 非过场」就绪沿——出生点 = 村舍出生点(导演直落),随后起 30Hz pos 上行
-    // (warp 本地权威:过场客户端自跑,mapId 随位置流上报)
+    // 非过场」就绪沿——出生点 = 村舍出生点(导演直落),随后起 30Hz pos/input
+    // 上行(warp 本地权威:过场客户端自跑,mapId 随位置流上报)+ 漂位错开偏移
     if (netPendingGuestEnter && !panelOpen && !director.inputLocked && core.phase === 'idle') {
       netPendingGuestEnter = false
       netGuestActive = true
       director.enterGuestSession()
+      // 漂位横向错开(票 #74,spec §4.2):客人机自己 +8 / 对方(房主)−8
+      director.setBobberOffset(BOBBER_OFFSET_GUEST)
       if (netTransport !== null && netPosTimer === null) {
         netPosTimer = setInterval(() => {
           if (netTransport === null || !netGuestActive) return
@@ -783,19 +879,31 @@ async function main(): Promise<void> {
           )
         }, NET_POS_INTERVAL_MS)
       }
+      if (netTransport !== null && netInputTimer === null) {
+        // 动作键电平上行(spec §2.2 input {holding} 30Hz):30Hz 心跳 + ticker 内
+        // 变化沿即发(见上),房主侧按电平自行推导按下/松开边沿(同本地键鼠路径)
+        netInputTimer = setInterval(() => {
+          if (netTransport === null || !netGuestActive) return
+          netTransport.send(netMessage('input', { holding: netGuestHolding }))
+        }, NET_INPUT_INTERVAL_MS)
+      }
     }
     // 世界推进(票 #35):过场状态机、出口检测、换图落位、存档门禁、场景渲染
     // (交互浮签随场景渲染一并供给,放最后——过场完成/换图在本帧内生效;
     // 入图场景名横幅由导演在淡入完成沿起演,组合根不经手)
     // 远端对方渲染(票 #72/#73 双端同缝):房主屏 = 客人竿渲染态;客人屏 =
-    // RemoteMirror 插值视图(无外观 = 原色不 tint)。同图才渲染,跨图裁决在导演
+    // RemoteMirror 插值视图(无外观 = 原色不 tint)。同图才渲染,跨图裁决在导演。
+    // 漂位横向错开(票 #74,spec §4.2):房主 −8 / 客人 +8,纯渲染层偏移
     const remoteRender =
       netHostGuest && netHostGuest.mapId !== null
-        ? { mapId: netHostGuest.mapId, hue: netHostGuest.hue, view: netHostGuest.view }
+        ? { mapId: netHostGuest.mapId, hue: netHostGuest.hue, bobberOffset: BOBBER_OFFSET_GUEST, view: netHostGuest.view }
         : netMirror && netMirror.mapId !== null
-          ? { mapId: netMirror.mapId, hue: null, view: netMirror.view }
+          ? { mapId: netMirror.mapId, hue: null, bobberOffset: BOBBER_OFFSET_HOST, view: netMirror.view }
           : null
-    director.update(tk.lastTime / 1000, dt, promptState, warpHint, fishingChest.active, remoteRender)
+    // 客人屏自己的视图(票 #74):本地移动 + 镜像竿相组合(垂钓演出随帧走);
+    // 单人/房主缺省 = 核心本体(导演逐位不改)
+    const ownView = netGuestActive && netGuestRodMirror !== null ? netGuestRodMirror.ownView(core) : undefined
+    director.update(tk.lastTime / 1000, dt, promptState, warpHint, fishingChest.active, remoteRender, ownView)
     // 顶栏对方区(票 #73):联机中随对方竿相翻签;单人整元素隐藏。
     // 对方跨场景时世界不渲染(导演裁决),对方区照常显示(frame 跨图照发)。
     // 两侧供给按「对方对象在场」分流:客人竿(房主屏)/ 房主镜像首帧后(客人屏)——
@@ -913,7 +1021,14 @@ async function main(): Promise<void> {
     prevRoundActive = core.roundActive
     // 大满贯演出推进(票 #43):时长内推进横幅时间线与粒子,结束自动收场
     grandSlam.update(dt)
-    hud.update(core)
+    // 顶栏 HUD(票 #74):客人会话中 = 本地环境 + 镜像竿相 + frame 会话得分
+    // (spec §2.2 guestScore;结算文本/蓄力/咬钩提示随镜像相位走,双端同图);
+    // 单人/房主 = 核心本体(结构化匹配,HudInput 与 CoreLoop 同形零适配)
+    hud.update(
+      netGuestActive && netGuestRodMirror !== null
+        ? guestHudInput(core.env, netGuestRodMirror.rodState, netGuestRodMirror.score)
+        : core,
+    )
     // 经济常驻展示(票 #17 故事 2/10,review 修复):金币余额与装备饵余量上顶栏,
     // 内容变化才重写 DOM(hud 既有守卫);垂钓进行中商店不可开,饵余量由此常驻可见,
     // 耗尽(文案 null)自动隐藏。文案派生:baitBadgeText ← equippedBaitView ← 钱包

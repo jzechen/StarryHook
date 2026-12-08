@@ -15,6 +15,7 @@ import {
   type PosMessage,
   type RejectMessage,
   type RenderPos,
+  type RodRenderState,
   type WelcomeMessage,
   type WorldMessage,
 } from './protocol'
@@ -24,6 +25,21 @@ import {
  * 判别联合,消息目录全型 round-trip;decode 是网络入口的唯一信任边界——
  * 非法输入一律 null 丢弃,不抛错(局域网内也只信结构化校验过的消息)。
  */
+
+/** 合法竿渲染态样本(帧载荷的垂钓演出面;decode 坏样本由 spread 局部破坏) */
+function rod(phase: LoopPhase): RodRenderState {
+  return {
+    phase,
+    power: 0.5,
+    bobberDist: 0.5,
+    castX: 408,
+    castY: 248,
+    fishId: null,
+    mg: null,
+    rodParams: { height: 0.28, vUp: 1.4, vDown: 1.15, response: 15, tapBoost: 0.55, bounce: 0.3 },
+    caughtQuality: 'normal',
+  }
+}
 
 /** 每个消息型一个合法样本(消息目录全型,spec §2.2 上行四 + 下行五) */
 const SAMPLES: { name: string; msg: ReturnType<typeof netMessage> }[] = [
@@ -47,8 +63,33 @@ const SAMPLES: { name: string; msg: ReturnType<typeof netMessage> }[] = [
     name: 'frame(下行:20Hz 渲染帧)',
     msg: netMessage('frame', {
       host: { mapId: 'river', x: 500, y: 232, facing: 'left' },
-      hostPhase: 'waiting',
-      guest: { x: 480, y: 232, facing: 'right' },
+      hostRod: {
+        phase: 'waiting',
+        power: 0.5,
+        bobberDist: 0.5,
+        castX: 500,
+        castY: 232,
+        fishId: null,
+        mg: null,
+        rodParams: { height: 0.28, vUp: 1.4, vDown: 1.15, response: 15, tapBoost: 0.55, bounce: 0.3 },
+        caughtQuality: 'normal',
+      },
+      guest: {
+        x: 480,
+        y: 232,
+        facing: 'right',
+        rod: {
+          phase: 'minigame',
+          power: 0.8,
+          bobberDist: 0.8,
+          castX: 408,
+          castY: 248,
+          fishId: 'xiaobaitiao',
+          mg: { barY: 0.4, fishY: 0.55, progress: 0.6 },
+          rodParams: { height: 0.3, vUp: 1.5, vDown: 1.22, response: 16, tapBoost: 0.58, bounce: 0.28 },
+          caughtQuality: 'silver',
+        },
+      },
       guestScore: 120,
     }),
   },
@@ -56,7 +97,17 @@ const SAMPLES: { name: string; msg: ReturnType<typeof netMessage> }[] = [
     name: 'frame(客人未进场:guest 可为 null)',
     msg: netMessage('frame', {
       host: { mapId: 'village', x: 88, y: 208, facing: 'down' },
-      hostPhase: 'charging',
+      hostRod: {
+        phase: 'charging',
+        power: 0.25,
+        bobberDist: 0,
+        castX: 88,
+        castY: 208,
+        fishId: null,
+        mg: null,
+        rodParams: { height: 0.28, vUp: 1.4, vDown: 1.15, response: 15, tapBoost: 0.55, bounce: 0.3 },
+        caughtQuality: 'normal',
+      },
       guest: null,
       guestScore: 0,
     }),
@@ -173,13 +224,13 @@ describe('协议 decode 信任边界(非法输入一律 null,不抛错)', () => 
     // intent:kind 空 / data 缺
     expect(decodeNetMessage(wrap('intent', { kind: '', data: {} }))).toBeNull()
     expect(decodeNetMessage(wrap('intent', { kind: 'sell-fish' }))).toBeNull()
-    // frame:host 缺 / hostPhase 目录外 / guest 既非 null 也非对象
+    // frame:host 缺 / hostRod 缺 / hostRod.rodParams 畸形 / guest.rod 畸形 /
+    // mg 非法 / 品质目录外 / guest 既非 null 也非对象
     expect(decodeNetMessage(wrap('frame', { guest: null, guestScore: 0 }))).toBeNull()
     expect(
       decodeNetMessage(
         wrap('frame', {
           host: { mapId: 'village', x: 1, y: 2, facing: 'down' },
-          hostPhase: 'fishing',
           guest: null,
           guestScore: 0,
         }),
@@ -189,8 +240,48 @@ describe('协议 decode 信任边界(非法输入一律 null,不抛错)', () => 
       decodeNetMessage(
         wrap('frame', {
           host: { mapId: 'village', x: 1, y: 2, facing: 'down' },
-          hostPhase: 'idle',
+          hostRod: rod('charging'),
           guest: 3,
+          guestScore: 0,
+        }),
+      ),
+    ).toBeNull()
+    expect(
+      decodeNetMessage(
+        wrap('frame', {
+          host: { mapId: 'village', x: 1, y: 2, facing: 'down' },
+          hostRod: { ...rod('idle'), phase: 'fishing' },
+          guest: null,
+          guestScore: 0,
+        }),
+      ),
+    ).toBeNull()
+    expect(
+      decodeNetMessage(
+        wrap('frame', {
+          host: { mapId: 'village', x: 1, y: 2, facing: 'down' },
+          hostRod: { ...rod('idle'), rodParams: { ...rod('idle').rodParams, height: 'tall' } },
+          guest: null,
+          guestScore: 0,
+        }),
+      ),
+    ).toBeNull()
+    expect(
+      decodeNetMessage(
+        wrap('frame', {
+          host: { mapId: 'village', x: 1, y: 2, facing: 'down' },
+          hostRod: { ...rod('idle'), caughtQuality: 'diamond' },
+          guest: null,
+          guestScore: 0,
+        }),
+      ),
+    ).toBeNull()
+    expect(
+      decodeNetMessage(
+        wrap('frame', {
+          host: { mapId: 'village', x: 1, y: 2, facing: 'down' },
+          hostRod: rod('idle'),
+          guest: { x: 1, y: 2, facing: 'down', rod: { ...rod('idle'), mg: { barY: 'low', fishY: 0.5, progress: 0.5 } } },
           guestScore: 0,
         }),
       ),
@@ -227,15 +318,16 @@ describe('消息判别联合类型(目录逐型可区分)', () => {
     }
   })
 
-  it('frame 载荷形状钉死(票 #73,spec §2.2):客人位置无回显字段', () => {
+  it('frame 载荷形状钉死(票 #74,spec §2.2):客人位置无回显字段', () => {
     // 验收「客人位置不出现在下行帧」的协议侧验证:载荷恰为 房主渲染态 +
-    // 房主竿相 + 客人竿渲染态(房主侧竿锚点语义,非客人自身位置)+ 客人会话
-    // 得分 四字段——没有供和解用的客人自身位置回显位。形状将来任何增删
-    // (含误加 guestPos 类回显字段)在此失去逐字匹配即编译失败,样本须同改。
+    // 房主竿渲染态(垂钓演出面,票 #74 扩)+ 客人竿渲染态(房主侧竿锚点语义,
+    // 非客人自身位置)+ 客人会话得分 四字段——没有供和解用的客人自身位置
+    // 回显位。形状将来任何增删(含误加 guestPos 类回显字段)在此失去逐字
+    // 匹配即编译失败,样本须同改。
     expectTypeOf<FramePayload>().toEqualTypeOf<{
       host: RenderPos
-      hostPhase: LoopPhase
-      guest: { x: number; y: number; facing: Facing } | null
+      hostRod: RodRenderState
+      guest: { x: number; y: number; facing: Facing; rod: RodRenderState } | null
       guestScore: number
     }>()
   })
