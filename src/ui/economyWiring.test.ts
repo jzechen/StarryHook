@@ -10,6 +10,7 @@ import { memoryStorage } from '../testing/memoryStorage'
 import {
   baitEffectSource,
   buyBaitOutcome,
+  combinedPackView,
   equippedBaitView,
   grantLoot,
   sellFishOutcome,
@@ -241,5 +242,56 @@ describe('钓上宝箱发放接线(接缝:grantLoot,票 #56:宝箱随渔获一�
     expect(backpack.countCollectible('willow-carving')).toBe(2)
     grantLoot({ type: 'collectible', collectibleId: '不存在' }, wallet, backpack)
     expect(backpack.collectibleEntries()).toHaveLength(1)
+  })
+})
+
+describe('两包合计视图(接缝:combinedPackView,review 修复:订单持有进度 = 交付口径)', () => {
+  /** 小鱼种 id(目录首位;BackpackStore 目录外忽略,取目录内 id 入包) */
+  const fishId = FISH[0]!.id
+  const collectibleId = COLLECTIBLES[0]?.id ?? 'willow-carving'
+
+  it('同鱼种同品质跨包相加:count = 本包 + 对方包(与执行器交付校验同口径)', () => {
+    const own = new BackpackStore(FISH.map(f => f.id))
+    const other = new BackpackStore(FISH.map(f => f.id))
+    own.addFish(fishId, 'normal', 1)
+    other.addFish(fishId, 'normal', 2)
+    other.addFish(fishId, 'gold', 2)
+    const view = combinedPackView(own, other)
+    expect(view.count(fishId, 'normal')).toBe(3) // 1(本包)+ 2(对方包)
+    expect(view.count(fishId, 'gold')).toBe(2)
+    expect(view.count(fishId, 'silver')).toBe(0)
+  })
+
+  it('收藏品同 id 跨包相加', () => {
+    const own = new BackpackStore(FISH.map(f => f.id), COLLECTIBLES.map(c => c.id))
+    const other = new BackpackStore(FISH.map(f => f.id), COLLECTIBLES.map(c => c.id))
+    own.addCollectible(collectibleId)
+    other.addCollectible(collectibleId)
+    other.addCollectible(collectibleId)
+    const view = combinedPackView(own, other)
+    expect(view.countCollectible(collectibleId)).toBe(3)
+  })
+
+  it('entries = 两包堆叠拼接(本包在前,与交付者优先扣自己包的次序同向)', () => {
+    const own = new BackpackStore(FISH.map(f => f.id))
+    const other = new BackpackStore(FISH.map(f => f.id))
+    own.addFish(fishId, 'gold', 1)
+    other.addFish(fishId, 'silver', 2)
+    const view = combinedPackView(own, other)
+    expect(view.entries()).toEqual([
+      { fishId, quality: 'gold', count: 1 },
+      { fishId, quality: 'silver', count: 2 },
+    ])
+  })
+
+  it('单人退化(对方包为空):读数与本包逐位一致(既有行为不变)', () => {
+    const own = new BackpackStore(FISH.map(f => f.id), COLLECTIBLES.map(c => c.id))
+    own.addFish(fishId, 'normal', 2)
+    own.addCollectible(collectibleId)
+    const view = combinedPackView(own, new BackpackStore(FISH.map(f => f.id), COLLECTIBLES.map(c => c.id)))
+    expect(view.count(fishId, 'normal')).toBe(2)
+    expect(view.entries()).toEqual(own.entries())
+    expect(view.collectibleEntries()).toEqual(own.collectibleEntries())
+    expect(view.countCollectible(collectibleId)).toBe(1)
   })
 })

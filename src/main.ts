@@ -31,7 +31,7 @@ import { WebQrFrameDecoder } from './net/qrDecoderWeb'
 import { netMessage, GAME_VERSION, type NetRole, type PosPayload } from './net/protocol'
 import { helloGate } from './net/helloGate'
 import { APPEARANCE_HUES, loadAppearanceHue, saveAppearanceHue } from './net/guestAppearance'
-import { HostGuestRod } from './net/hostGuest'
+import { HostGuestRod, guestSpotSource } from './net/hostGuest'
 import { RemoteMirror } from './net/remoteMirror'
 import { GuestRodMirror } from './net/guestRodMirror'
 import { rodSnapshot } from './net/rodSnapshot'
@@ -58,7 +58,7 @@ import { advanceStepClock } from './ui/footstepClock'
 import { CollectionPanel } from './ui/collectionPanel'
 import { collectionToasts, snapshotOf } from './ui/collectionToastPolicy'
 import { countdownBadgeText } from './ui/countdownBadgeText'
-import { baitEffectSource, equippedBaitView, grantLoot } from './ui/economyWiring'
+import { baitEffectSource, combinedPackView, equippedBaitView, grantLoot } from './ui/economyWiring'
 import type { BackpackView, CollectionView, OrderBoardView, ProgressionView, WalletView } from './ui/economyViews'
 import { BackpackPanel } from './ui/backpackPanel'
 import { Hud, guestHudInput } from './ui/hud'
@@ -72,7 +72,7 @@ import { qualityLabel } from './ui/qualityLabel'
 import { roundJustEnded } from './ui/roundEdgePolicy'
 import { roundSettlementText } from './ui/roundSettlementText'
 import { AudioSfxPlayer, MuteAwareSfxPlayer } from './ui/sfx'
-import { bgmForScene, sfxForEvent } from './ui/sfxMapping'
+import { bgmForScene, phaseEdgeSfx, sfxForEvent } from './ui/sfxMapping'
 import { ShopPanel, type ShopBuyOutcome, type ShopSellOutcome } from './ui/shopPanel'
 import { StoragePanel } from './ui/storagePanel'
 import type { TransferItem } from './ui/storageWiring'
@@ -391,14 +391,17 @@ async function main(): Promise<void> {
     transferViaExecutor('to-backpack'),
     panelExclusion,
   )
-  // 订单持有进度读数 = 两包合计(spec §1.2「校验 = 两包合计」):客人会话中读
-  // 合计镜像(与执行器交付校验同口径),单人/房主 = 自己的背包(另一包为空,
-  // 合计退化为单包,行为不变)
+  // 订单持有进度读数 = 两包合计(spec §1.2「校验 = 两包合计」,review 修复):
+  // 客人会话中读合计镜像(与执行器交付校验同口径);单人/房主读本包 + 客人
+  // 会话包合计——会话中对方包非空(客人渔获入会话包,#75),只读本包会把
+  // 「持有 x/n」显示成低于实际可交付数;单人对方包为空,合计退化为单包
+  // (行为不变)。合计视图构造一次、稳定持有(沿面板视图先例)。
+  const localCombinedPackView = combinedPackView(backpack, guestPack)
   const orderPackView: BackpackView = {
-    entries: () => (isGuestSession() ? netWorldMirror.combinedPackView.entries() : backpack.entries()),
-    count: (fishId, quality) => (isGuestSession() ? netWorldMirror.combinedPackView.count(fishId, quality) : backpack.count(fishId, quality)),
-    collectibleEntries: () => (isGuestSession() ? netWorldMirror.combinedPackView.collectibleEntries() : backpack.collectibleEntries()),
-    countCollectible: id => (isGuestSession() ? netWorldMirror.combinedPackView.countCollectible(id) : backpack.countCollectible(id)),
+    entries: () => (isGuestSession() ? netWorldMirror.combinedPackView.entries() : localCombinedPackView.entries()),
+    count: (fishId, quality) => (isGuestSession() ? netWorldMirror.combinedPackView.count(fishId, quality) : localCombinedPackView.count(fishId, quality)),
+    collectibleEntries: () => (isGuestSession() ? netWorldMirror.combinedPackView.collectibleEntries() : localCombinedPackView.collectibleEntries()),
+    countCollectible: id => (isGuestSession() ? netWorldMirror.combinedPackView.countCollectible(id) : localCombinedPackView.countCollectible(id)),
   }
   // 公告板面板(票 #55):河谷公告板交互点 E 开小面板——查看当前订单(鱼种 ×
   // 品质门槛 × 数量 + 酬金与持有进度)、交付(执行器接线,行内反馈沿商店
@@ -479,11 +482,14 @@ async function main(): Promise<void> {
       // 客人退场:恢复本机落盘(spec §3.2 客人零落盘只在会话内生效;断开屏归 #77)
       if (netGuestActive) {
         director.exitGuestSession()
-        director.setBobberOffset(0) // 单人漂位无偏移(缺省逐位一致)
       }
       netGuestActive = false
       netPendingGuestEnter = false
     }
+    // 漂位偏移复位(review 修复,单点无条件):客人路径此前已有;房主路径在
+    // hello 放行沿设过 −8 却只在客人分支复位——客人离开/结束联机后房主单人
+    // 漂位恒 −8 直到刷新。会话拆除沿无条件归零(单人缺省 0,重复置 0 无副作用)。
+    director.setBobberOffset(0)
     // 客人会话态摘除(票 #75,spec §1.3「离场即散」):会话包 + 客人已开宝箱集
     // 经执行器一并清空(下一位客人从空包开始;房主世界与持久档不受影响)
     executor.resetGuestSession()
@@ -849,12 +855,10 @@ async function main(): Promise<void> {
           weather: core.weather, // 天气显式对齐房主(spec §2.1:世界只有一份天气)
           hue: msg.payload.appearance.hue,
           // interact 查询绑客人最新位置(钓位半径 24px vs 30Hz ≈2.3px/帧,无误拒);
-          // holding 电平上行本票已接(spec §2.2 input 30Hz,见 netInputTimer)
-          interactionSource: () => {
-            if (!netGuestPos) return null
-            const target = nearestInteraction(interactionsOf(netGuestPos.mapId), netGuestPos.x, netGuestPos.y)
-            return target?.kind === 'spot' ? { kind: 'spot', spotMul: target.spotMul } : null
-          },
+          // holding 电平上行本票已接(spec §2.2 input 30Hz,见 netInputTimer)。
+          // 查询体收编 guestSpotSource(review 修复):decode 只验非空串,未知
+          // mapId 在消费侧裁决为 null(WORLD_MAPS 不拿网络键直查,不抛)
+          interactionSource: () => guestSpotSource(netGuestPos, interactionsOf),
         })
         // 共享鱼饵(票 #75,spec §1.2「房主装备什么,双方抛竿都吃该效果、都从
         // 共享库存扣」):客人竿与本竿走同一饵效果来源(世界钱包)
@@ -914,6 +918,9 @@ async function main(): Promise<void> {
   let prevTimeRemaining = core.timeRemaining
   // 客人竿相位基准(票 #74):房主侧第二 CoreLoop 的捕获沿判定消费(同 prevPhase 姿态)
   let prevGuestPhase: LoopPhase = 'idle'
+  // 垂钓相音效边沿基准(review 修复):独立于 prevPhase(本机捕获沿判定基准)——
+  // 边沿源随会话事实切换(本机核心 / 镜像竿相),两基准各存各的,不互相覆写
+  let prevSfxPhase: LoopPhase = core.phase
 
   // —— 交互点系统(票 #36,spec §2.1–2.3):物件层声明 → 触发判定 → 动作 ——
   // 解析交互点(钓位/摊位;note 等后续票 kind 不在本票解析范围);
@@ -1321,25 +1328,16 @@ async function main(): Promise<void> {
       // 是唯一脏标点——客人屏的图鉴进度与成长随快照保持同源
       executor.markDirty()
     }
-    // —— 音效:相位边沿触发(映射纯函数查表;静音时播放器空操作)——
-    // 抛竿入水 = 进入 waiting 边沿;咬钩 = 进入 bite 边沿;捕获/脱钩 = 结算相位边沿。
-    // idle/charging/minigame 三相位无音效,不查表
-    if (core.phase !== prevPhase) {
-      switch (core.phase) {
-        case 'waiting':
-          sfx.play(sfxForEvent('cast-splash'))
-          break
-        case 'bite':
-          sfx.play(sfxForEvent('bite'))
-          break
-        case 'caught':
-          sfx.play(sfxForEvent('catch'))
-          break
-        case 'escaped':
-          sfx.play(sfxForEvent('escape'))
-          break
-      }
-    }
+    // —— 音效:垂钓相边沿触发(映射纯函数查表;静音时播放器空操作)——
+    // 边沿源(review 修复):单人/房主 = 本机核心相位;客人会话中 = 镜像竿相
+    // (rodPhase,垂钓权威在房主,与移动锁/门禁同一读数)——本地核心在客人
+    // 会话恒 idle,只按本机相位做边沿,客人自己钓鱼全程无声。独立 prev 基线:
+    // 与捕获沿判定的 prevPhase 各存各的(本块写镜像相位,不覆写本机基准)。
+    // 抛水/咬钩/捕获/脱钩四沿出声;idle/charging/minigame 三相位无音效,不查表
+    const sfxPhase = rodPhase()
+    const phaseEdge = phaseEdgeSfx(prevSfxPhase, sfxPhase)
+    if (phaseEdge) sfx.play(sfxForEvent(phaseEdge))
+    prevSfxPhase = sfxPhase
     prevPhase = core.phase
     // —— 限时局结算反馈(票 #24):归零强制结算完成触发恰好一次。局毕边沿判定
     // 单源在 roundJustEnded(roundEdgePolicy,与模式面板两处消费同一份):

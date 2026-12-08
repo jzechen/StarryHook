@@ -8,7 +8,7 @@ import { sellPriceFor } from '../core/quality'
 import type { FishQuality } from '../core/types'
 import type { WalletStore } from '../core/wallet'
 import type { ShopBuyOutcome, ShopSellOutcome } from './shopPanel'
-import type { WalletView } from './economyViews'
+import type { BackpackView, WalletView } from './economyViews'
 
 /** 香饵的等待时长修正系数(票 #19):TUNE.wait.min/max 同乘,分布形状不变 */
 export const SCENTED_BAIT_WAIT_SCALE = 0.5
@@ -98,3 +98,20 @@ export function grantLoot(loot: ChestLoot, wallet: WalletStore, backpack: Backpa
  * spec §1.2「双方都可交付,校验 = 两包合计」),本类型为面板侧别名。
  */
 export type OrderDeliverOutcome = IntentDeliverOutcome
+
+/**
+ * 两包合计的背包读数(组合根装配缝,review 修复):订单交付校验 = 两包合计
+ * (spec §1.2「校验 = 两包合计」,意图执行器交付分支),订单面板的持有进度
+ * 必须读同一个口径——会话中对方包非空,只读本包会把「持有 x/n」显示成低于
+ * 实际可交付数。own 在前(与交付者优先扣自己包的次序同向);other 为空包时
+ * 读数与 own 逐位一致(单人退化,既有行为不变)。客人屏走 world 快照镜像的
+ * combinedPackView(netWorldMirror,同口径的镜像读数),不经本函数。
+ */
+export function combinedPackView(own: BackpackView, other: BackpackView): BackpackView {
+  return {
+    entries: () => [...own.entries(), ...other.entries()],
+    count: (fishId, quality) => own.count(fishId, quality) + other.count(fishId, quality),
+    collectibleEntries: () => [...own.collectibleEntries(), ...other.collectibleEntries()],
+    countCollectible: id => own.countCollectible(id) + other.countCollectible(id),
+  }
+}

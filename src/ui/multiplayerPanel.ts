@@ -320,7 +320,7 @@ export class MultiplayerPanel {
     this.showError(null)
     this.renderViews()
     this.setOpen(false)
-    this.deps.notify('客人已加入')
+    this.deps.notify(NET_COPY.guestJoined)
   }
 
   /** 对端离开沿(组合根 onPeerLeft 接线):回未联机态,可重新开房/加入 */

@@ -67,6 +67,10 @@ describe('QR 主流程状态行(spec §3.3 定稿,票 #76)', () => {
 })
 
 describe('会话生命周期文案(票 #77,spec §4.3 离场演出 + §3.2 联机中态定稿)', () => {
+  it('连接建立沿 toast:双端「客人已加入」(spec §3.3 定稿,单源收编内联字面量)', () => {
+    expect(NET_COPY.guestJoined).toBe('客人已加入')
+  })
+
   it('房主侧 toast:客人离开(主动或掉线,不区分)统一「客人已离开」(§4.3 原文)', () => {
     expect(NET_COPY.guestLeft).toBe('客人已离开')
   })

@@ -262,6 +262,15 @@ describe('配对码三步面板(spec §3.3:两端同构 1 复制 → 2 粘贴 �
 })
 
 describe('连接建立沿:面板收起 + 双端 toast(票 #71 最小验证面)', () => {
+  it('双端 toast 文案 = NET_COPY.guestJoined(spec §3.3 定稿,文案单源)', () => {
+    const { panel, notify } = makePanel()
+    panel.onSessionOpened('host')
+    expect(notify).toHaveBeenCalledWith(NET_COPY.guestJoined)
+    const guest = makePanel()
+    guest.panel.onSessionOpened('guest')
+    expect(guest.notify).toHaveBeenCalledWith(NET_COPY.guestJoined)
+  })
+
   it('onSessionOpened → 面板自动收起,重开显示联机中态(对方行/结束钮按角色分流)', () => {
     const { panel } = makePanel()
     el('net-entry').click()

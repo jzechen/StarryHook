@@ -49,6 +49,12 @@ export const NET_COPY = {
 
   // —— 会话生命周期(票 #77,spec §4.3 离场演出 + §3.2 联机中态)——
   /**
+   * 连接建立沿 toast(spec §3.3 定稿「客人已加入」):双端同文案;消费点 =
+   * 面板 onSessionOpened(main.ts 在 welcome 到达 / hello 放行两沿各挂一次)。
+   * 单源收编面板的内联字面量(review 发现,与 guestLeft 同款纪律)。
+   */
+  guestJoined: '客人已加入',
+  /**
    * 房主侧 toast(spec §4.3 原文):客人离开(主动或掉线)统一一条,不区分;
    * 消费点 = onPeerLeft 与 3s 静默判死两条路径(#71 的 main.ts 内联串收编进单源)。
    */
