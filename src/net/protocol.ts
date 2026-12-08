@@ -1,4 +1,4 @@
-import type { Facing, FishQuality, MapId } from '../core/types'
+import type { Facing, FishQuality, LoopPhase, MapId } from '../core/types'
 
 /**
  * 联机协议(票 #71,spec #69 §2.2「传输与协议」):单条 reliable+ordered
@@ -66,10 +66,12 @@ export interface RenderPos {
   facing: Facing
 }
 
-/** frame:20Hz 渲染帧(房主位置/朝向 + 客人竿渲染态与客人会话得分;
- * 客人自己的位置不在下行——本地权威,无回显,spec §2.2) */
+/** frame:20Hz 渲染帧(房主位置/朝向/竿相 + 客人竿渲染态与客人会话得分;
+ * 客人自己的位置不在下行——本地权威,无回显,spec §2.2)。
+ * hostPhase = 房主竿相(票 #73 最小消费集:客人屏对方区三态状态签)。 */
 export interface FramePayload {
   host: RenderPos
+  hostPhase: LoopPhase
   guest: { x: number; y: number; facing: Facing } | null
   guestScore: number
 }
@@ -257,6 +259,8 @@ const isBool = (x: unknown): x is boolean => typeof x === 'boolean'
 const isStrArray = (x: unknown): x is string[] => Array.isArray(x) && x.every(isStr)
 const FACING_VALUES: readonly string[] = ['down', 'up', 'left', 'right']
 const isFacing = (x: unknown): x is Facing => isStr(x) && (FACING_VALUES as readonly string[]).includes(x)
+const PHASE_VALUES: readonly string[] = ['idle', 'charging', 'waiting', 'bite', 'minigame', 'caught', 'escaped']
+const isPhase = (x: unknown): x is LoopPhase => isStr(x) && (PHASE_VALUES as readonly string[]).includes(x)
 
 function isRenderPos(x: unknown): x is RenderPos {
   return isObj(x) && isStr(x.mapId) && x.mapId !== '' && isNum(x.x) && isNum(x.y) && isFacing(x.facing)
@@ -283,7 +287,7 @@ function isIntent(env: Record<string, unknown>): boolean {
 
 function isFrame(env: Record<string, unknown>): boolean {
   const p = env.payload
-  if (!isObj(p) || !isRenderPos(p.host) || !isInt(p.guestScore)) return false
+  if (!isObj(p) || !isRenderPos(p.host) || !isPhase(p.hostPhase) || !isInt(p.guestScore)) return false
   if (p.guest === null) return true
   return (
     isObj(p.guest) && isNum(p.guest.x) && isNum(p.guest.y) && isFacing(p.guest.facing)

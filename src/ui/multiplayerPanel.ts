@@ -44,8 +44,6 @@ export interface QrPanelPorts {
 const CONNECT_TIMEOUT_MS = 10_000
 /** 复制反馈时长(按钮文案「已复制」短闪) */
 const COPY_FEEDBACK_MS = 1200
-/** 回显面行数上限(最小可弃验证面,非最终 UI) */
-const ECHO_MAX_LINES = 4
 /** 客人未粘码时的提示(配对码回退态第 2 步前置说明) */
 const GUEST_PASTE_FIRST_HINT = '先粘贴房主的配对码,再点「连接」'
 
@@ -76,13 +74,12 @@ export interface AppearancePicker {
  * - 配对码回退:两端同构三步(1 复制我的配对码 → 2 粘贴对方的配对码 → 3 连接);
  * 切换钮互转两条路径,不拆当前尝试(码是同一份 SDP)。
  * 连接建立沿:配对面板收起 + 双端 toast「客人已加入」(spec §3.3);对端离开沿回
- * 未联机态;联机中态 = 对方行 + 回显面 + 结束联机/离开房间。
+ * 未联机态;联机中态 = 对方行 + 结束联机/离开房间(回显面已随票 #73 退役)。
  *
  * 面板族先例全沿:PanelExclusion 注册制互斥、入口策略仅 idle 可开
  * (multiplayerPanelPolicy)、ESC/关钮/互斥收起、打开时核心循环照常推进。
  * 收起 ≠ 断开:已连接会话不受面板开合影响,结束走「结束联机/离开房间」。
- * 回显面(echo)由组合根经 onSessionOpened/onSessionEnded/echo 喂入,
- * 票 #72 的 HUD 对方区接管后整体可弃。
+ * #71 的回显面(echo)已随票 #73 整体退役——会话态上屏归顶栏对方区(spec §4.1)。
  */
 export class MultiplayerPanel {
   private readonly entryBtn: HTMLButtonElement
@@ -112,7 +109,6 @@ export class MultiplayerPanel {
   private readonly statusEl: HTMLElement
   private readonly errorEl: HTMLElement
   private readonly peerLineEl: HTMLElement
-  private readonly echoEl: HTMLElement
   private readonly endBtn: HTMLButtonElement
   private opened = false
   private state: NetPanelState = 'idle'
@@ -131,7 +127,6 @@ export class MultiplayerPanel {
   private lastQrViewport: { w: number; h: number } | null = null
   private connectTimer: ReturnType<typeof setTimeout> | null = null
   private copyTimer: ReturnType<typeof setTimeout> | null = null
-  private echoLines: string[] = []
   /** 当前选中外观色相(未提供选席时恒 null) */
   private appearanceHue: number | null = null
   /** 色板钮与其色相的并行表(构造期一次;点选只迁移选中标记) */
@@ -200,7 +195,6 @@ export class MultiplayerPanel {
     this.statusEl = document.getElementById('net-status')!
     this.errorEl = document.getElementById('net-error')!
     this.peerLineEl = document.getElementById('net-peer-line')!
-    this.echoEl = document.getElementById('net-echo')!
     this.endBtn = document.getElementById('net-end') as HTMLButtonElement
     if (deps.appearance) {
       this.appearanceHue = deps.appearance.hue
@@ -273,8 +267,7 @@ export class MultiplayerPanel {
   /**
    * 连接建立沿(组合根在会话真正建立时调用,票 #72:hello 放行/welcome 到达):
    * 配对面板收起 + 双端 toast「客人已加入」(spec §3.3 定稿);重开面板显示
-   * 联机中态。回显面不清空——它是整段会话的事件日志(hello/welcome/reject),
-   * 配对期间的行与联机中的行连读。
+   * 联机中态。
    */
   onSessionOpened(role: NetRole): void {
     this.clearConnectTimer()
@@ -285,7 +278,6 @@ export class MultiplayerPanel {
     this.state = 'connected'
     this.peerLineEl.textContent = role === 'host' ? '已连接 · 对方:客人' : '已连接 · 对方:房主'
     this.endBtn.textContent = role === 'host' ? '结束联机' : '离开房间'
-    this.renderEcho()
     this.showError(null)
     this.renderViews()
     this.setOpen(false)
@@ -296,17 +288,6 @@ export class MultiplayerPanel {
   onSessionEnded(): void {
     this.clearConnectTimer()
     this.resetToIdle()
-  }
-
-  /** 回显面追加一行(封顶 ECHO_MAX_LINES;仅联机中态可见) */
-  echo(line: string): void {
-    this.echoLines.push(line)
-    if (this.echoLines.length > ECHO_MAX_LINES) this.echoLines = this.echoLines.slice(-ECHO_MAX_LINES)
-    this.renderEcho()
-  }
-
-  private renderEcho(): void {
-    this.echoEl.textContent = this.echoLines.join('\n')
   }
 
   /**

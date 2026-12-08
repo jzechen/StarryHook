@@ -28,3 +28,14 @@ export function hueTint(hue: number): number {
   const b = Math.round((bp + m) * 255)
   return (r << 16) | (g << 8) | b
 }
+
+/**
+ * 色相 → CSS 色(票 #73 HUD 对方区「色相小圆点」的 DOM 消费):与 hueTint
+ * 同一换算点、同一组饱和/明度常量——圆点色与角色 tint 不漂移。非法输入
+ * 钳回合法域(负/越界按模 360 归一),与 hueTint 同口径。
+ */
+export function hueCss(hue: number): string {
+  const h = (((Number.isFinite(hue) ? hue : 0) % 360) + 360) % 360
+  // 常量已是两位小数,×100 后取整抖掉浮点尾(0.55 × 100 = 55.000…01)
+  return `hsl(${h} ${Math.round(HUE_SATURATION * 100)}% ${Math.round(HUE_LIGHTNESS * 100)}%)`
+}

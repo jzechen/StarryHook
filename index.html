@@ -113,6 +113,20 @@
       /* 倒计时(票 #24):限时挑战逐秒「1:23」,暖金与金币/得分同层;无限模式整元素隐藏 */
       #countdown { color: var(--ui-canvas-accent); }
       #countdown[hidden] { display: none; }
+      /* 对方区(票 #73,spec §4.1):顶栏文本流新员——色相小圆点 + 对方显示名 +
+         会话得分 + 尾部三态状态短签;单人整元素隐藏,对方跨场景(世界不渲染)
+         照常显示;写回沿顶栏 span 族哨兵先例(内容变化才写 DOM)。
+         圆点色 = 对方外观色相(OpponentZone 现算 hsl,与角色 hueTint 同源换算),
+         无外观(房主)回落画布面中性令牌;「上钩!」沿用 hint 的 urgent 脉冲 */
+      #opponent-zone { display: inline-flex; align-items: center; gap: 6px; }
+      #opponent-zone[hidden] { display: none; }
+      #opponent-dot {
+        width: 8px; height: 8px; border-radius: 50%;
+        background: var(--ui-canvas-text);
+      }
+      #topbar #opponent-score { font-size: 12px; color: var(--ui-canvas-accent); }
+      #opponent-status { opacity: .95; }
+      #opponent-status.urgent { color: var(--ui-canvas-accent); animation: pulse .35s ease-in-out infinite alternate; }
       /* 面板族公共壳(票 #42 统一,票 #48 素材化):五面板同一张木框九宫格
          (slice 8,边厚画进 2x = 16px)+ 米纸内里;九宫格边厚吃内容宽,
          面板宽度按 #47 几何清单逐面板重定(商店 276→336,其余同边厚补偿 +60)。
@@ -284,7 +298,6 @@
       #net-panel .net-soft:hover:enabled { border-image-source: var(--ui-img-button-soft-pressed); }
       #net-status { opacity: .9; }
       #net-peer-line { margin-top: 2px; }
-      #net-echo { margin-top: 8px; white-space: pre-line; opacity: .85; }
       #net-end { margin-top: 10px; }
       #net-error { margin-top: 8px; opacity: .95; }
       #net-error[hidden] { display: none; }
@@ -385,6 +398,9 @@
         <span id="env-badge"></span><!-- 环境徽章(票 #15):「春 · 日 · 晴」,初始文本由 Hud 依核心环境状态写入;水域不进徽章,换水域面板可见 -->
         <span id="bait-badge" hidden></span><!-- 装备饵余量(review 修复,票 #17 故事 10):「香饵 ×9」,垂钓中商店不可开故常驻顶栏;未装备/耗尽自动隐藏,初始由 Hud 依钱包写入 -->
         <span id="countdown" hidden></span><!-- 顶栏倒计时(票 #24):限时挑战逐秒「1:23」,初始由 Hud 依核心模式状态写入;无限模式整元素隐藏,无残留 -->
+        <span id="opponent-zone" hidden><!-- 联机对方区(票 #73,spec §4.1):色相圆点 + 对方显示名 + 会话得分 + 三态状态签;单人不显,初值由 OpponentZone 依会话供给写入(首帧必写) -->
+          <span id="opponent-dot"></span><span id="opponent-name"></span><b id="opponent-score"></b><span id="opponent-status"></span>
+        </span>
         <!-- 商店顶栏入口已随票 #36 退役:开面板的唯一入口 = 世界商店摊位交互点(走近按动作键) -->
         <button id="collection-entry" type="button" class="pill">图鉴</button>
         <!-- 模式入口(票 #24):挂位与重开相邻(顶栏已满,不再新起一段);可用性随阶段变化(仅待机,见 modePanelPolicy),垂钓中置灰 -->
@@ -496,8 +512,9 @@
            2 粘贴 → 3 连接)。底部动作行 = 双路径共用(扫码钮/返回我的码按次态显隐,
            切换钮互转路径不拆尝试)。标题(等待客人加入/扫描客人的码/让房主扫描此码)
            与「创建房间」等动作标签同款 = 静态位;状态行文案由 MultiplayerPanel 写入
-           (netCopy 单源)。联机中态 = 对方行 + 回显面(#72 由 HUD 对方区接管)+
-           结束联机/离开房间。连接建立沿面板自动收起(spec §3.3),收起 ≠ 断开 -->
+           (netCopy 单源)。联机中态 = 对方行 + 结束联机/离开房间(#71 回显面已随
+           票 #73 退役,会话态上屏归 HUD 对方区)。连接建立沿面板自动收起
+           (spec §3.3),收起 ≠ 断开 -->
       <div id="net-panel" hidden>
         <div class="panel-head">
           <span class="panel-title">联机</span>
@@ -563,7 +580,6 @@
         </div>
         <div id="net-connected-view" hidden>
           <div id="net-peer-line"></div><!-- 对方行:初始文本由 MultiplayerPanel 在连接建立沿写入 -->
-          <div id="net-echo"></div><!-- 回显面(最小可弃验证面):hello/frame 收发行,由组合根喂入 -->
           <button id="net-end" type="button" class="pill net-soft">结束联机</button><!-- 初始文案由 MultiplayerPanel 按角色写(结束联机/离开房间) -->
         </div>
         <div id="net-error" hidden></div><!-- 配对反馈:行内提示(无法识别/失败/超时/相机不可用),不用 alert -->

@@ -1,17 +1,20 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 import packageJson from '../../package.json'
+import type { Facing, LoopPhase } from '../core/types'
 import {
   GAME_VERSION,
   NET_PROTOCOL_VERSION,
   decodeNetMessage,
   netMessage,
   type FrameMessage,
+  type FramePayload,
   type HelloMessage,
   type InputMessage,
   type IntentMessage,
   type EventMessage,
   type PosMessage,
   type RejectMessage,
+  type RenderPos,
   type WelcomeMessage,
   type WorldMessage,
 } from './protocol'
@@ -44,6 +47,7 @@ const SAMPLES: { name: string; msg: ReturnType<typeof netMessage> }[] = [
     name: 'frame(下行:20Hz 渲染帧)',
     msg: netMessage('frame', {
       host: { mapId: 'river', x: 500, y: 232, facing: 'left' },
+      hostPhase: 'waiting',
       guest: { x: 480, y: 232, facing: 'right' },
       guestScore: 120,
     }),
@@ -52,6 +56,7 @@ const SAMPLES: { name: string; msg: ReturnType<typeof netMessage> }[] = [
     name: 'frame(客人未进场:guest 可为 null)',
     msg: netMessage('frame', {
       host: { mapId: 'village', x: 88, y: 208, facing: 'down' },
+      hostPhase: 'charging',
       guest: null,
       guestScore: 0,
     }),
@@ -168,12 +173,23 @@ describe('协议 decode 信任边界(非法输入一律 null,不抛错)', () => 
     // intent:kind 空 / data 缺
     expect(decodeNetMessage(wrap('intent', { kind: '', data: {} }))).toBeNull()
     expect(decodeNetMessage(wrap('intent', { kind: 'sell-fish' }))).toBeNull()
-    // frame:host 缺 / guest 既非 null 也非对象
+    // frame:host 缺 / hostPhase 目录外 / guest 既非 null 也非对象
     expect(decodeNetMessage(wrap('frame', { guest: null, guestScore: 0 }))).toBeNull()
     expect(
       decodeNetMessage(
         wrap('frame', {
           host: { mapId: 'village', x: 1, y: 2, facing: 'down' },
+          hostPhase: 'fishing',
+          guest: null,
+          guestScore: 0,
+        }),
+      ),
+    ).toBeNull()
+    expect(
+      decodeNetMessage(
+        wrap('frame', {
+          host: { mapId: 'village', x: 1, y: 2, facing: 'down' },
+          hostPhase: 'idle',
           guest: 3,
           guestScore: 0,
         }),
@@ -209,6 +225,19 @@ describe('消息判别联合类型(目录逐型可区分)', () => {
     for (const [msg, type] of samples) {
       expect(msg.type).toBe(type)
     }
+  })
+
+  it('frame 载荷形状钉死(票 #73,spec §2.2):客人位置无回显字段', () => {
+    // 验收「客人位置不出现在下行帧」的协议侧验证:载荷恰为 房主渲染态 +
+    // 房主竿相 + 客人竿渲染态(房主侧竿锚点语义,非客人自身位置)+ 客人会话
+    // 得分 四字段——没有供和解用的客人自身位置回显位。形状将来任何增删
+    // (含误加 guestPos 类回显字段)在此失去逐字匹配即编译失败,样本须同改。
+    expectTypeOf<FramePayload>().toEqualTypeOf<{
+      host: RenderPos
+      hostPhase: LoopPhase
+      guest: { x: number; y: number; facing: Facing } | null
+      guestScore: number
+    }>()
   })
 })
 
