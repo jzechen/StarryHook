@@ -54,6 +54,9 @@ export class Hud {
   private baitBadgeEl: HTMLElement
   private countdownEl: HTMLElement
   private muteBtn: HTMLElement
+  private resetBtn: HTMLButtonElement
+  /** 重开入口可用性哨兵(客人会话禁用;变化才写 DOM) */
+  private resetEnabled = true
   private lastScore = -1
   private lastBest = -1
   private lastCoins = -1
@@ -81,7 +84,8 @@ export class Hud {
     this.baitBadgeEl = document.getElementById('bait-badge')!
     this.countdownEl = document.getElementById('countdown')!
     this.muteBtn = document.getElementById('mute-toggle')!
-    document.getElementById('reset')!.addEventListener('click', () => {
+    this.resetBtn = document.getElementById('reset') as HTMLButtonElement
+    this.resetBtn.addEventListener('click', () => {
       onReset()
       // 移除按钮焦点,避免之后按空格误触"重开"
       ;(document.activeElement as HTMLElement | null)?.blur()
@@ -97,6 +101,16 @@ export class Hud {
   setMuted(muted: boolean): void {
     this.muteBtn.textContent = muted ? '🔇' : '🔊'
     this.muteBtn.setAttribute('aria-label', muted ? '取消静音' : '静音')
+  }
+
+  /**
+   * 重开入口可用性(票 #75,spec §1.1「重开入口仅房主可得」):客人会话中
+   * 禁用(客人零存档、只清房主会话得分的入口对客人无意义),单人/房主恒可用。
+   */
+  setResetEnabled(enabled: boolean): void {
+    if (this.resetEnabled === enabled) return
+    this.resetEnabled = enabled
+    this.resetBtn.disabled = !enabled
   }
 
   /** 成长常驻展示「等级 N · 竿名」:启动恢复与升级/换竿后各刷新一次,内容不变时不重写 */

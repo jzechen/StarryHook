@@ -117,15 +117,17 @@ const SAMPLES: { name: string; msg: ReturnType<typeof netMessage> }[] = [
     msg: netMessage('world', {
       coins: 30,
       collection: ['xiaobaitiao'],
-      orders: [{ id: 'order-1' }],
+      orders: [{ fishId: 'xiaobaitiao', minQuality: 'normal', count: 3 }],
       backpack: [{ id: 'xiaobaitiao', quality: 'silver', count: 2 }],
-      guestBackpack: [{ id: 'balloonhepang', quality: 'gold', count: 1 }],
+      guestBackpack: [{ id: 'qiqiuHetun', quality: 'gold', count: 1 }],
       storage: [],
       guestOpenedChests: ['village-hedge'],
-      baitCounts: { xiangr: 5 },
-      baitEquipped: 'xiangr',
+      baitCounts: { xianger: 5 },
+      baitEquipped: 'xianger',
       hostLevel: 3,
-      hostRod: '青竹竿',
+      hostRod: '碳竿',
+      hostRodUnlocked: ['zhugan', 'tangan'],
+      weather: 'rain',
     }),
   },
   {
@@ -138,7 +140,7 @@ const SAMPLES: { name: string; msg: ReturnType<typeof netMessage> }[] = [
       world: {
         coins: 0,
         collection: [],
-        orders: [],
+        orders: [{ fishId: 'xiaobaitiao', minQuality: 'normal', count: 3 }],
         backpack: [],
         guestBackpack: [],
         storage: [],
@@ -147,6 +149,8 @@ const SAMPLES: { name: string; msg: ReturnType<typeof netMessage> }[] = [
         baitEquipped: null,
         hostLevel: 1,
         hostRod: '竹竿',
+        hostRodUnlocked: ['zhugan'],
+        weather: 'sunny',
       },
     }),
   },
@@ -288,6 +292,25 @@ describe('协议 decode 信任边界(非法输入一律 null,不抛错)', () => 
     ).toBeNull()
     // world:缺金币段
     expect(decodeNetMessage(wrap('world', {}))).toBeNull()
+    // world(#75 字段级定稿):订单元素形状不对 / 天气目录外 / 缺竿可用性全集
+    const goodWorld = {
+      coins: 0,
+      collection: [],
+      orders: [{ fishId: 'xiaobaitiao', minQuality: 'normal', count: 3 }],
+      backpack: [],
+      guestBackpack: [],
+      storage: [],
+      guestOpenedChests: [],
+      baitCounts: {},
+      baitEquipped: null,
+      hostLevel: 1,
+      hostRod: '竹竿',
+      hostRodUnlocked: ['zhugan'],
+      weather: 'sunny',
+    }
+    expect(decodeNetMessage(wrap('world', { ...goodWorld, orders: [{ id: 'x' }] }))).toBeNull()
+    expect(decodeNetMessage(wrap('world', { ...goodWorld, weather: 'storm' }))).toBeNull()
+    expect(decodeNetMessage(wrap('world', { ...goodWorld, hostRodUnlocked: 'zhugan' }))).toBeNull()
     // welcome:缺 world
     expect(decodeNetMessage(wrap('welcome', {}))).toBeNull()
     // event:audience 目录外

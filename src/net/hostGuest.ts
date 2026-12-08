@@ -1,5 +1,5 @@
 import type { BarParams } from '../config'
-import { CoreLoop, type InteractionSource } from '../core/coreLoop'
+import { CoreLoop, type BaitEffect, type InteractionSource } from '../core/coreLoop'
 import type { CoreView } from '../core/coreView'
 import { Rng, deriveSeed } from '../core/rng'
 import type { FishQuality, MapId, Weather } from '../core/types'
@@ -77,6 +77,15 @@ export class HostGuestRod {
    */
   setRodParams(params: BarParams): void {
     this.rod.setRodParams(params)
+  }
+
+  /**
+   * 共享鱼饵(spec §1.2「房主装备什么,双方抛竿都吃该效果、都从共享库存扣」,
+   * 票 #75):客人竿与本竿走同一饵效果来源(世界钱包的装备槽 + 库存),
+   * 组合根装配时注入一次(与房主 core 同一闭包)。
+   */
+  setBaitEffectSource(source: () => BaitEffect | null): void {
+    this.rod.setBaitEffectSource(source)
   }
 
   /** 客人竿渲染态快照(帧下行 guest.rod;与房主自己的竿同一映射,spec §2.2) */

@@ -1,8 +1,7 @@
-import type { BackpackStore } from '../core/backpack'
-import type { CoreLoop } from '../core/coreLoop'
+import type { FishQuality, LoopPhase } from '../core/types'
 import { collectibleName } from '../core/collectibles'
 import { FISH } from '../core/fishCatalog'
-import type { FishQuality } from '../core/types'
+import type { BackpackView } from './economyViews'
 import { qualityLabel } from './qualityLabel'
 import { PanelExclusion } from './panelExclusion'
 import { storagePanelAllowed } from './storagePanelPolicy'
@@ -37,11 +36,11 @@ export class StoragePanel {
   private boxSignature: string | null = null
 
   constructor(
-    // 左栏只读消费背包堆叠(渔获 + 收藏品)
-    private backpack: BackpackStore,
-    // 右栏只读消费储物箱堆叠(同一 store 形态,独立 kv 键)
-    private box: BackpackStore,
-    // 转移回调:组合根接线 transferBetween(点按 = 整堆转移,一体完成)
+    // 左栏只读消费背包堆叠(渔获 + 收藏品;客人 = 会话包镜像)
+    private backpack: BackpackView,
+    // 右栏只读消费储物箱堆叠(完全共享,spec §1.2)
+    private box: BackpackView,
+    // 转移回调:组合根接线执行器(点按 = 整堆转移,一体完成)
     private onTransferToStorage: (item: TransferItem) => void,
     private onTransferToBackpack: (item: TransferItem) => void,
     // 面板互斥协调器:构造时自注册,打开时经它收起其余面板
@@ -80,9 +79,10 @@ export class StoragePanel {
     this.setOpen(false)
   }
 
-  /** 每帧调用:离开待机自动收起、打开时刷新两栏(变化才写 DOM) */
-  update(core: CoreLoop): void {
-    this.allowed = storagePanelAllowed(core.phase)
+  /** 每帧调用:离开待机自动收起、打开时刷新两栏(变化才写 DOM)。
+   * 相位来源 = 组合根供给(客人会话中 = 镜像竿相)。 */
+  update(phaseSource: { phase: LoopPhase }): void {
+    this.allowed = storagePanelAllowed(phaseSource.phase)
     if (this.opened && !this.allowed) this.setOpen(false)
     if (this.opened) this.refresh()
   }

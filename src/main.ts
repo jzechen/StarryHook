@@ -3,7 +3,7 @@ import { Application } from 'pixi.js'
 // font-display: swap → 首帧可能以系统字体闪现再切换(轻微 FOUT,票面接受);
 // 不做预载:该包为单文件全量中文字集(woff2 约 600KB),预载会挤占首屏关键资源
 import '@fontsource/fusion-pixel-12px-proportional-sc'
-import { RODS } from './config'
+import { BAITS, RODS } from './config'
 import { BackpackStore } from './core/backpack'
 import { chestDef, chestOpenToastText, fishingChestToastText } from './core/chests'
 import { ChestOpenedStore } from './core/chestState'
@@ -13,9 +13,10 @@ import { CoreLoop } from './core/coreLoop'
 import { FISH } from './core/fishCatalog'
 import { ORDERS_KEY, OrderBoardStore, sessionOrderRng } from './core/orderBoard'
 import { ProgressionStore } from './core/progression'
+import { sellPriceFor } from './core/quality'
 import { Rng } from './core/rng'
 import { TimedBestStore } from './core/timedBest'
-import type { LoopPhase } from './core/types'
+import type { FishQuality, LoopPhase } from './core/types'
 import { WalletStore } from './core/wallet'
 import { WorldDirector } from './render/worldDirector'
 import { GrandSlamOverlay } from './render/grandSlam'
@@ -27,7 +28,7 @@ import { decodePairingCode, encodePairingCode } from './net/pairingCode'
 import { drawQrCanvas } from './net/qrRender'
 import { WebQrCamera } from './net/qrCameraWeb'
 import { WebQrFrameDecoder } from './net/qrDecoderWeb'
-import { netMessage, GAME_VERSION, type NetRole, type PosPayload, type WorldSnapshot } from './net/protocol'
+import { netMessage, GAME_VERSION, type NetRole, type PosPayload } from './net/protocol'
 import { helloGate } from './net/helloGate'
 import { APPEARANCE_HUES, loadAppearanceHue, saveAppearanceHue } from './net/guestAppearance'
 import { HostGuestRod } from './net/hostGuest'
@@ -35,6 +36,9 @@ import { RemoteMirror } from './net/remoteMirror'
 import { GuestRodMirror } from './net/guestRodMirror'
 import { rodSnapshot } from './net/rodSnapshot'
 import { NET_COPY } from './net/netCopy'
+import { encodeIntent, IntentExecutor, parseIntent, type IntentOutcomeEventData, type NetIntent } from './net/intentExecutor'
+import { buildWorldSnapshot, type WorldSnapshot } from './net/worldSnapshot'
+import { WorldMirror } from './net/worldMirror'
 import { BOBBER_OFFSET_GUEST, BOBBER_OFFSET_HOST } from './render/worldScene'
 import { MultiplayerPanel, type NetPairingPorts } from './ui/multiplayerPanel'
 import { OpponentZone, opponentStatusText } from './ui/opponentZone'
@@ -51,21 +55,24 @@ import { advanceStepClock } from './ui/footstepClock'
 import { CollectionPanel } from './ui/collectionPanel'
 import { collectionToasts, snapshotOf } from './ui/collectionToastPolicy'
 import { countdownBadgeText } from './ui/countdownBadgeText'
-import { baitEffectSource, buyBaitOutcome, deliverOrderOutcome, equippedBaitView, grantChestLoot, grantLoot, sellFishOutcome } from './ui/economyWiring'
+import { baitEffectSource, equippedBaitView, grantLoot } from './ui/economyWiring'
+import type { BackpackView, CollectionView, OrderBoardView, ProgressionView, WalletView } from './ui/economyViews'
 import { BackpackPanel } from './ui/backpackPanel'
 import { Hud, guestHudInput } from './ui/hud'
 import { ModePanel } from './ui/modePanel'
 import { OrderPanel } from './ui/orderPanel'
+import type { OrderDeliverOutcome } from './ui/economyWiring'
 import { MuteStore } from './ui/muteStore'
 import { PanelExclusion } from './ui/panelExclusion'
 import { progressionToastText } from './ui/progressionToastPolicy'
+import { qualityLabel } from './ui/qualityLabel'
 import { roundJustEnded } from './ui/roundEdgePolicy'
 import { roundSettlementText } from './ui/roundSettlementText'
 import { AudioSfxPlayer, MuteAwareSfxPlayer } from './ui/sfx'
 import { bgmForScene, sfxForEvent } from './ui/sfxMapping'
-import { ShopPanel, type ShopBuyOutcome } from './ui/shopPanel'
+import { ShopPanel, type ShopBuyOutcome, type ShopSellOutcome } from './ui/shopPanel'
 import { StoragePanel } from './ui/storagePanel'
-import { transferBetween } from './ui/storageWiring'
+import type { TransferItem } from './ui/storageWiring'
 import { stallPressAction } from './ui/interactionPolicy'
 import { ToastLayer } from './ui/toastLayer'
 import { TouchControls } from './ui/touchControls'
@@ -132,7 +139,9 @@ async function main(): Promise<void> {
     textures,
     core,
     storage,
-    chestIsOpen: id => chests.isOpen(id),
+    // 宝箱外观已开态(票 #75,spec §1.3「宝箱外观按各自已开态渲染」):客人
+    // 会话中按客人已开集(快照镜像),单人/房主按持久 store(各记各的)
+    chestIsOpen: id => (netGuestActive ? netWorldMirror.hasOpenedChest(id) : chests.isOpen(id)),
     onSceneEntered: mapId => bgm.setTarget(bgmForScene(mapId)),
   })
   // 钓上宝箱(票 #56,spec #52 内容扩充):渲染层追踪器消费核心**已暴露**的
@@ -182,19 +191,57 @@ async function main(): Promise<void> {
     storage,
     key: 'starryhook:storage',
   })
-  // 客人会话包(票 #74,spec §1.2/§2.3「渔获/背包分属;客人背包是会话态」):
-  // 包实体 = 房主侧会话态 store——不注入持久化即纯内存,客人离场即散(随
-  // netEndSession 一并丢弃);捕获分流的落账点在 ticker 客人竿捕获沿,
-  // 意图(售卖/订单/寄存)消费归票 #75 执行器。
+  // 客人会话包(票 #74 立骨架 + 票 #75 收编消费,spec §1.2/§2.3「渔获/背包分属;
+  // 客人背包是会话态」):包实体 = 房主侧会话态 store——不注入持久化即纯内存,
+  // 离场即散由执行器 resetGuestSession 兑现(netEndSession 沿);售卖/订单/寄存
+  // 意图直接消费(与 host 背包同 API)。
   const guestPack = new BackpackStore(FISH.map(f => f.id), collectibleIds)
   // 公告板(票 #55,spec 内容扩充「公告板与订单」):当前订单一单(队列制),
   // 订单轮转走独立派生种子的 Rng(sessionOrderRng,与品质旁路同构,主序列一个
   // draw 不动);kv 持久化跨会话保留(独立键),损坏按重出首单降级。
-  // 交付 = deliverOrderOutcome 接线(扣背包渔获 + 酬金入钱包 + 出新单一体)
+  // 交付 = 意图执行器接线(两包合计校验,票 #75)
   const orders = new OrderBoardStore(sessionOrderRng(seed), {
     storage,
     key: ORDERS_KEY,
   })
+
+  // —— 联机会话事实(票 #75;先于面板构造声明:经济读数分流要按会话事实取值)——
+  // 本机是否处于「客人会话进行中」(客人侧:已进场;房主侧恒 false,房主客人竿
+  // 的在场事实是 netHostGuest,两对象按装配线互斥)
+  let netGuestActive = false
+  // 客人已开宝箱集(房主侧会话态,spec §1.2「世界宝箱已开态各记各的,客人那份
+  // 是会话态」):客人开箱只记这里,不消耗房主持久 ChestOpenedStore;随会话散场
+  const guestOpenedChests = new Set<string>()
+  // 客人侧 world 快照镜像(票 #75):latest-wins 离散态,经济面板/HUD/宝箱外观
+  // 的下行事实;开机即构造(稳定视图引用),会话散场 reset 回全缺省
+  const netWorldMirror = new WorldMirror()
+  const isGuestSession = (): boolean => netGuestActive && netWorldMirror.world !== null
+
+  // —— 意图执行器(票 #75,spec §2.3):一切世界变更单点 + 唯一脏标点——
+  // 房主自己的动作进程内直调同一实例(from='host',同步返回 outcome);客人意图
+  // 经 intent 上行由房主代执行(from='guest',outcome 走 event 下行回执)。
+  // onWorldChanged = world 变更即发的唯一出口(无会话时零开销跳过)。
+  const executor = new IntentExecutor({
+    wallet,
+    orders,
+    backpack,
+    guestPack,
+    storageBox,
+    chests,
+    progression,
+    guestOpenedChests,
+    onWorldChanged: () => {
+      netTransport?.send(netMessage('world', netWorldSnapshot()))
+    },
+    emitEvent: event => {
+      netTransport?.send(netMessage('event', event))
+    },
+    onRodPurchased: rod => {
+      core.setRodParams(rod.params)
+      hud.setProgression(progression.level(), progression.rod().name)
+    },
+  })
+
   // 鱼饵生效(票 #19 香饵 + 票 #21 浓饵;review 修复后两缝合一):核心循环在抛竿时刻
   // (进入 waiting 边沿,core cast 内)调用单一饵效果来源恰好一次,本竿饵消耗恰好一次,
   // 消耗与效果同源产出,不再有调用次序契约:
@@ -203,70 +250,157 @@ async function main(): Promise<void> {
   // - 未装备/耗尽 → null,本竿无饵效果,自动回退现行。
   // 接线本体抽至 ui/economyWiring(可测单源,组合层集成测试直接驱动同一段接线)
   core.setBaitEffectSource(baitEffectSource(wallet))
+
+  // —— 经济读数分流(票 #75,沿 #70 CoreView 先例:面板族只认结构化视图)——
+  // 单人/房主 = 本地 store 本体(结构化匹配,缺省逐位一致);客人会话中 =
+  // world 快照镜像(快照即事实,零本地可变世界状态)。面板构造一次、稳定持有
+  // 路由适配器,每帧读数按会话事实取值。
+  const walletView: WalletView = {
+    coins: () => (isGuestSession() ? netWorldMirror.coins : wallet.coins()),
+    baitCount: id => (isGuestSession() ? netWorldMirror.baitCount(id) : wallet.baitCount(id)),
+    equippedBait: () => (isGuestSession() ? netWorldMirror.baitEquipped : wallet.equippedBait()),
+  }
+  const progressionView: ProgressionView = {
+    isRodUnlocked: rodId => (isGuestSession() ? netWorldMirror.progressionView.isRodUnlocked(rodId) : progression.isRodUnlocked(rodId)),
+    rod: () => (isGuestSession() ? netWorldMirror.progressionView.rod() : progression.rod()),
+  }
+  // 「自己的包」:客人 = 会话包镜像,房主/单人 = 持久背包(商店渔获区块/背包面板/
+  // 储物箱左栏/订单持有进度同源)
+  const ownPackView: BackpackView = {
+    entries: () => (isGuestSession() ? netWorldMirror.guestPackView.entries() : backpack.entries()),
+    count: (fishId, quality) => (isGuestSession() ? netWorldMirror.guestPackView.count(fishId, quality) : backpack.count(fishId, quality)),
+    collectibleEntries: () => (isGuestSession() ? netWorldMirror.guestPackView.collectibleEntries() : backpack.collectibleEntries()),
+    countCollectible: id => (isGuestSession() ? netWorldMirror.guestPackView.countCollectible(id) : backpack.countCollectible(id)),
+  }
+  // 储物箱(完全共享):客人读镜像,房主/单人读本地(同一共享实体)
+  const storageBoxView: BackpackView = {
+    entries: () => (isGuestSession() ? netWorldMirror.storageView.entries() : storageBox.entries()),
+    count: (fishId, quality) => (isGuestSession() ? netWorldMirror.storageView.count(fishId, quality) : storageBox.count(fishId, quality)),
+    collectibleEntries: () => (isGuestSession() ? netWorldMirror.storageView.collectibleEntries() : storageBox.collectibleEntries()),
+    countCollectible: id => (isGuestSession() ? netWorldMirror.storageView.countCollectible(id) : storageBox.countCollectible(id)),
+  }
+  const boardView: OrderBoardView = {
+    current: () => (isGuestSession() ? netWorldMirror.orderView.current() : orders.current()),
+  }
+  // 成长常驻展示读数(顶栏「等级 N · 竿名」):客人 = 快照镜像,单人/房主 = 本地
+  const progressionDisplay = (): { level: number; rodName: string } =>
+    isGuestSession()
+      ? { level: netWorldMirror.hostLevel, rodName: netWorldMirror.hostRod }
+      : { level: progression.level(), rodName: progression.rod().name }
+  // 客人屏环境徽章(票 #75 收编 #74 移交裁决):天气 = 世界的一份(spec §1.3),
+  // 随快照下行对齐;季节/昼夜同真实时钟,本地派生不变
+  const guestEnv = () => ({ ...core.env, weather: netWorldMirror.weather ?? core.env.weather })
+  // 图鉴(世界进度共享,spec §1.2):客人读镜像,房主/单人读本地收集册
+  const collectionView: CollectionView = {
+    has: fishId => (isGuestSession() ? netWorldMirror.collectionView.has(fishId) : collection.has(fishId)),
+    progress: () => (isGuestSession() ? netWorldMirror.collectionView.progress() : collection.progress()),
+  }
+
+  // —— 意图接线(写操作全走执行器,spec §2.3「房主自己的动作也走同一执行器」)——
+  // 客人会话中 = 意图上行(intent 消息),返回 null = 不做乐观反馈(spec §2.3:
+  // 行内反馈带一个 RTT,回执随 outcome 事件到达后由 routeIntentOutcome 落行内);
+  // 单人/房主 = 进程内直调,同步返回 outcome。
+  const sendIntent = (intent: NetIntent): void => {
+    netTransport?.send(netMessage('intent', encodeIntent(intent)))
+  }
+  const buyRodViaExecutor = (rodId: string): ShopBuyOutcome | null => {
+    if (netGuestActive) {
+      sendIntent({ kind: 'buy-rod', rodId })
+      return null
+    }
+    return executor.execute({ kind: 'buy-rod', rodId }, 'host')
+  }
+  const buyBaitViaExecutor = (baitId: string): ShopBuyOutcome | null => {
+    if (netGuestActive) {
+      sendIntent({ kind: 'buy-bait', baitId })
+      return null
+    }
+    return executor.execute({ kind: 'buy-bait', baitId }, 'host')
+  }
+  const equipBaitViaExecutor = (baitId: string): void => {
+    if (netGuestActive) {
+      sendIntent({ kind: 'equip-bait', baitId })
+      return
+    }
+    executor.execute({ kind: 'equip-bait', baitId }, 'host')
+  }
+  const sellFishViaExecutor = (fishId: string, quality: FishQuality, count: number): ShopSellOutcome | null => {
+    if (netGuestActive) {
+      sendIntent({ kind: 'sell-fish', fishId, quality, count })
+      return null
+    }
+    return executor.execute({ kind: 'sell-fish', fishId, quality, count }, 'host')
+  }
+  const deliverOrderViaExecutor = (): OrderDeliverOutcome | null => {
+    if (netGuestActive) {
+      sendIntent({ kind: 'deliver-order' })
+      return null
+    }
+    return executor.execute({ kind: 'deliver-order' }, 'host')
+  }
+  const transferViaExecutor =
+    (direction: 'to-storage' | 'to-backpack') =>
+    (item: TransferItem): void => {
+      if (netGuestActive) {
+        sendIntent({ kind: 'transfer', direction, item })
+        return
+      }
+      if (executor.execute({ kind: 'transfer', direction, item }, 'host') === 'empty') {
+        // 后到回执(同步侧):堆叠已被取走,轻提示兜底(客人侧随 outcome 事件同文案)
+        toasts.showText(NET_COPY.transferEmpty)
+      }
+    }
+
   // 面板互斥协调器:任一面板打开即收起其余,右侧同位不重叠遮挡;
   // 面板构造时自注册,组合根不再串互斥回调,商店面板(GLOSSARY 经济与模式)注册即入
   const panelExclusion = new PanelExclusion()
-  // 图鉴面板:只读消费收集册,入口常驻(可用性随阶段变化)
-  const collectionPanel = new CollectionPanel(collection, panelExclusion)
-  // 商店面板(票 #20):购买回调在组合根接线 wallet/progression 的既有公开方法,core/ 零改动。
-  // 购竿 = 可负担预检(读 wallet.coins)→ progression.purchaseRod(无意义购买在此拒绝:
-  // 已拥有/初始竿/降档)→ wallet.spend 扣款 → 竿立即生效(绿条参数注入 + 顶栏竿名刷新)。
-  // spend 的拒绝分支在此不可达,理由可查证:金额取竿表正数常量(invalid 分支不成立);
-  // 预检与 spend 处于同一同步块,中间仅调用 progression.purchaseRod(独立存储键,
-  // 不触钱包),余额不可能在两步之间变少(insufficient 的唯一成因不成立)。
-  // 若未来在两步之间引入会动余额的路径,spend 会如实拒绝并反馈 insufficient
-  // (拒绝时状态原样,不会扣成负数),不会静默出账。
-  const buyRodOutcome = (rodId: string): ShopBuyOutcome => {
-    const rod = RODS.find(r => r.id === rodId)
-    if (!rod) return 'meaningless'
-    if (wallet.coins() < rod.price) return 'insufficient'
-    const purchased = progression.purchaseRod(rodId)
-    if (!purchased) return 'meaningless'
-    if (!wallet.spend(rod.price).ok) return 'insufficient'
-    core.setRodParams(purchased.params)
-    hud.setProgression(progression.level(), progression.rod().name)
-    return 'ok'
-  }
-  // 购饵 = wallet.buyBait(价格扣款 + 库存增加一体)+ 成功即自动装备(review 修复:
-  // 买到即生效,效果实玩可达);目录外/非法 id 映射为无意义购买。
-  // 装备切换同样经组合根回调接线 wallet.equip(装备槽一种,切换不清余量)——
-  // 面板保持只读消费钱包,写操作全走回调(与购竿/购饵同款纪律)
-  const equipBait = (baitId: string): void => wallet.equip(baitId)
-  // 商店摊位兼收购(票 #39,spec §4.3):卖鱼回调接线 sellFishOutcome
-  // (背包取出 + wallet.earn 按分值×品质倍率入账一体),面板保持只读消费背包堆叠
+  // 图鉴面板:只读消费收集册(客人 = 世界进度镜像),入口常驻(可用性随阶段变化)
+  const collectionPanel = new CollectionPanel(collectionView, panelExclusion)
+  // 商店面板(票 #20 → 票 #75 意图化):读数走视图分流(余额/竿/饵 = 共享池,
+  // 渔获区块 = 自己的包),购买/装备/卖出全走执行器(会话中意图上行)
   const shopPanel = new ShopPanel(
-    wallet,
-    progression,
-    buyRodOutcome,
-    buyBaitOutcome(wallet),
-    equipBait,
-    backpack,
-    sellFishOutcome(backpack, wallet),
+    walletView,
+    progressionView,
+    buyRodViaExecutor,
+    buyBaitViaExecutor,
+    equipBaitViaExecutor,
+    ownPackView,
+    sellFishViaExecutor,
     panelExclusion,
   )
   // 模式面板(票 #24):顶栏「模式」入口 + 选择面板(无限休闲/限时挑战 + 单局最高纪录),
   // 只读消费核心模式状态(core.phase/mode/roundActive)与限时纪录,切换走核心 setMode
   // ——垂钓中核心层同样拒绝,与入口策略(modePanelAllowed,仅待机)双保险。
-  // 局毕(归零强制结算)自动回面板可再来一局;第四面板经 PanelExclusion 注册即入
-  const modePanel = new ModePanel(core, timedBest, panelExclusion)
+  // 局毕(归零强制结算)自动回面板可再来一局;第四面板经 PanelExclusion 注册即入。
+  // 客人会话中入口禁用(spec §1.1:重开入口仅房主可得、限时入口双人会话不可用)
+  const modePanel = new ModePanel(core, timedBest, panelExclusion, () => !netGuestActive)
   // 背包面板(票 #40,spec §4.4):顶栏「背包」pill 开总览面板(无快捷键),
   // 渔获区(鱼种 × 品质堆叠 + 星标)+ 收藏品区(内容表 #41 填充,空区占位);
   // 鱼饵不进包——余量走钱包/顶栏徽章,本面板只读
-  const backpackPanel = new BackpackPanel(backpack, panelExclusion)
+  const backpackPanel = new BackpackPanel(ownPackView, panelExclusion)
   // 储物箱面板(票 #40,spec §4.4):村舍储物箱交互点 E 开两栏转移面板
   // (左背包/右储物箱,点按整堆转移);转移 = 源取出 + 目标存入一体
-  // (transferBetween 接线,组合根注入回调;面板只管展示与转发)
+  // (执行器接线:会话中意图上行,票 #75)
   const storagePanel = new StoragePanel(
-    backpack,
-    storageBox,
-    transferBetween(backpack, storageBox),
-    transferBetween(storageBox, backpack),
+    ownPackView,
+    storageBoxView,
+    transferViaExecutor('to-storage'),
+    transferViaExecutor('to-backpack'),
     panelExclusion,
   )
+  // 订单持有进度读数 = 两包合计(spec §1.2「校验 = 两包合计」):客人会话中读
+  // 合计镜像(与执行器交付校验同口径),单人/房主 = 自己的背包(另一包为空,
+  // 合计退化为单包,行为不变)
+  const orderPackView: BackpackView = {
+    entries: () => (isGuestSession() ? netWorldMirror.combinedPackView.entries() : backpack.entries()),
+    count: (fishId, quality) => (isGuestSession() ? netWorldMirror.combinedPackView.count(fishId, quality) : backpack.count(fishId, quality)),
+    collectibleEntries: () => (isGuestSession() ? netWorldMirror.combinedPackView.collectibleEntries() : backpack.collectibleEntries()),
+    countCollectible: id => (isGuestSession() ? netWorldMirror.combinedPackView.countCollectible(id) : backpack.countCollectible(id)),
+  }
   // 公告板面板(票 #55):河谷公告板交互点 E 开小面板——查看当前订单(鱼种 ×
-  // 品质门槛 × 数量 + 酬金与持有进度)、交付(扣包 + 酬金入钱包 + 出新单一体,
-  // 行内反馈沿商店 ShopBuyOutcome 风格,缺鱼/品质不足分列拒绝)
-  const orderPanel = new OrderPanel(orders, backpack, deliverOrderOutcome(orders, backpack, wallet), panelExclusion)
+  // 品质门槛 × 数量 + 酬金与持有进度)、交付(执行器接线,行内反馈沿商店
+  // ShopBuyOutcome 风格,缺鱼/品质不足分列拒绝)
+  const orderPanel = new OrderPanel(boardView, orderPackView, deliverOrderViaExecutor, panelExclusion)
   // 轻提示层:新收录等常规轻提示,顶部居中,不拦截游戏输入
   const toasts = new ToastLayer()
   // —— 联机(票 #71 信令配对 + 票 #72 上行半边:hello/welcome/reject + pos 上行
@@ -306,8 +440,6 @@ async function main(): Promise<void> {
   let netGuestRodMirror: GuestRodMirror | null = null
   /** 客人最新位置流(30Hz;interact 查询与跨图渲染判定的组合根读数) */
   let netGuestPos: PosPayload | null = null
-  /** 客人会话进行中(客人侧:已进场,移动本地权威 + 零落盘) */
-  let netGuestActive = false
   /** 客人已受欢迎但未进场(垂钓/过场/面板中等待 idle 就绪,同「仅 idle」门纪律) */
   let netPendingGuestEnter = false
   /** 客人侧本地动作键电平(ticker 聚合,上行源;房主侧惰性不消费) */
@@ -344,6 +476,10 @@ async function main(): Promise<void> {
       netGuestActive = false
       netPendingGuestEnter = false
     }
+    // 客人会话态摘除(票 #75,spec §1.3「离场即散」):会话包 + 客人已开宝箱集
+    // 经执行器一并清空(下一位客人从空包开始;房主世界与持久档不受影响)
+    executor.resetGuestSession()
+    netWorldMirror.reset()
     netHostGuest = null
     netMirror = null
     netGuestRodMirror = null
@@ -420,22 +556,22 @@ async function main(): Promise<void> {
     endSession: netEndSession,
   }
 
-  // world 快照(票 #74 收口捕获分流相关字段:图鉴共享登记 + 客人会话包;
-  // 「变更即发」的挂点暂在客人竿捕获沿,执行器与脏标单点归票 #75 收口——
-  // 届时订单/双方背包/储物箱/宝箱/饵等剩余字段的接线一并归位)
-  const netWorldSnapshot = (): WorldSnapshot => ({
-    coins: wallet.coins(),
-    collection: collection.collectedIds(),
-    orders: [],
-    backpack: [],
-    guestBackpack: guestPack.entries().map(e => ({ id: e.fishId, quality: e.quality, count: e.count })),
-    storage: [],
-    guestOpenedChests: [],
-    baitCounts: {},
-    baitEquipped: null,
-    hostLevel: progression.level(),
-    hostRod: progression.rod().name,
-  })
+  // world 快照(票 #75 收口:spec §2.2 全字段单源 = buildWorldSnapshot,
+  // src/net/worldSnapshot;执行器 onWorldChanged 标脏后即发,hello 时由
+  // welcome 内嵌全量——订单/双方背包/储物箱/客人已开宝箱集/饵库存与装备位/
+  // 房主等级竿档 + 竿可用性 + 天气,字段清单见该模块)
+  const netWorldSnapshot = (): WorldSnapshot =>
+    buildWorldSnapshot({
+      wallet,
+      collectionIds: () => collection.collectedIds(),
+      orders,
+      backpack,
+      guestPack,
+      storageBox,
+      guestOpenedChests,
+      progression,
+      weather: core.weather,
+    })
 
   // 联机面板(第七块互斥面板):入口「仅 idle 可开」+ panelExclusion 互斥在面板族内,
   // 不安全上下文拦截文案单源 netCopy(spec §3.5)。QR 主流程(票 #76,spec §3.3/
@@ -471,6 +607,68 @@ async function main(): Promise<void> {
   const GUEST_VIEW_OPPONENT_SCORE = 0
   const opponentZone = new OpponentZone()
 
+  // outcome 回执路由(票 #75,spec §2.3「行内反馈带一个 RTT」):客人意图的
+  // 语义结果随 event 下行到达,按意图种类回灌对应面板的行内反馈(回执语义与
+  // 单人同步路径同串,单源 = 各面板 report*;上下文由回执 data 带回,文案仍由
+  // 目录表派生,不新增第二份文案)。未知/畸形回执静默丢弃(防御性,不炸面板)。
+  const asBuyOutcome = (x: unknown): ShopBuyOutcome | null =>
+    x === 'ok' || x === 'insufficient' || x === 'meaningless' ? x : null
+  const asDeliverOutcome = (x: unknown): OrderDeliverOutcome | null =>
+    x === 'ok' || x === 'missing' || x === 'quality' ? x : null
+  const routeIntentOutcome = (raw: unknown): void => {
+    const ev = (typeof raw === 'object' && raw !== null ? raw : {}) as Partial<IntentOutcomeEventData>
+    if (typeof ev.intent !== 'string') return
+    switch (ev.intent) {
+      case 'sell-fish': {
+        const fish = FISH.find(f => f.id === ev.fishId)
+        const quality = ev.quality
+        if (!fish || (quality !== 'normal' && quality !== 'silver' && quality !== 'gold')) return
+        const mark = qualityLabel(quality)
+        shopPanel.reportSell(
+          ev.outcome === 'ok' ? 'ok' : ev.outcome === 'empty' ? 'empty' : null,
+          mark ? `${fish.name}·${mark}` : fish.name,
+          typeof ev.count === 'number' ? ev.count : 0,
+          sellPriceFor(fish.score, quality),
+        )
+        return
+      }
+      case 'buy-rod': {
+        const rod = RODS.find(r => r.id === ev.rodId)
+        const outcome = asBuyOutcome(ev.outcome)
+        if (!rod || outcome === null) return
+        shopPanel.report(outcome, `已购入并换用「${rod.name}」`, rod.name)
+        return
+      }
+      case 'buy-bait': {
+        const bait = BAITS.find(b => b.id === ev.baitId)
+        const outcome = asBuyOutcome(ev.outcome)
+        if (!bait || outcome === null) return
+        shopPanel.report(outcome, `已购入「${bait.name}」+${bait.charges} 竿`, bait.name)
+        return
+      }
+      case 'deliver-order': {
+        const order = ev.order
+        const outcome = asDeliverOutcome(ev.outcome)
+        const fish = order ? FISH.find(f => f.id === order.fishId) : undefined
+        if (!order || outcome === null || !fish) return
+        orderPanel.reportDeliver(outcome, order, fish.name)
+        return
+      }
+      case 'transfer':
+        // 空取 = 后到(堆叠已被对方取走),轻提示兜底(与房主同步路径同文案)
+        if (ev.outcome === 'empty') toasts.showText(NET_COPY.transferEmpty)
+        return
+      case 'open-chest': {
+        if (ev.outcome !== 'ok' || typeof ev.chestId !== 'string') return
+        const def = chestDef(ev.chestId)
+        if (def) toasts.showText(chestOpenToastText(def))
+        return
+      }
+      default:
+        return
+    }
+  }
+
   // 连接建立沿的会话装配(票 #72,spec §2.4 加入流程;票 #76 面板沿挂位复核):
   // 客人发 hello(选席外观 + 游戏版本)→ 房主校验(版本不符/已有客人 → reject
   // 带原因,短延后拆线)→ welcome(内嵌首个 world)→ 客人等 idle 就绪进场
@@ -505,10 +703,32 @@ async function main(): Promise<void> {
         }
         if (msg.type === 'welcome' && !welcomed) {
           welcomed = true
+          // world 镜像首灌(票 #75,spec §2.2「hello 时全量」):经济面板/HUD/
+          // 宝箱外观的下行事实从 welcome 起由快照驱动
+          netWorldMirror.push(msg.payload.world)
           // 会话建立沿(spec §3.3):面板收起 + toast「客人已加入」;进场门:
           // 垂钓/过场/面板中先挂起(同「仅 idle」门纪律),ticker 就绪沿进场
           netPanel.onSessionOpened('guest')
           netPendingGuestEnter = true
+          return
+        }
+        // world 变更即发(票 #75,spec §2.2):latest-wins 离散态覆盖
+        if (msg.type === 'world') {
+          netWorldMirror.push(msg.payload)
+          return
+        }
+        // 一次性演出下行(票 #75):图鉴新登记/大满贯双方同看(spec §1.2 图鉴行),
+        // 意图 outcome 回执 = 自己那份的行内反馈
+        if (msg.type === 'event') {
+          if (msg.payload.audience === 'both' && msg.payload.kind === 'new-entry') {
+            toasts.show('new-entry')
+            sfx.play(sfxForEvent('new-entry'))
+          } else if (msg.payload.audience === 'both' && msg.payload.kind === 'grand-slam') {
+            grandSlam.start()
+            sfx.play(sfxForEvent('grand-slam'))
+          } else if (msg.payload.kind === 'intent-outcome') {
+            routeIntentOutcome(msg.payload.data)
+          }
           return
         }
         if (msg.type === 'frame') {
@@ -530,6 +750,13 @@ async function main(): Promise<void> {
         // CoreLoop——按下/松开边沿由核心内部按电平自行推导(同本地键鼠路径)
         if (msg.type === 'input') {
           netGuestInputLevel = msg.payload.holding
+          return
+        }
+        // 意图上行(票 #75,spec §2.3):按到达序交给执行器(单线程 = 天然原子,
+        // 冲突时后到者拿 'empty'/'quality' 回执);outcome 事件回执由执行器发出
+        if (msg.type === 'intent') {
+          const intent = parseIntent(msg.payload)
+          if (intent) executor.execute(intent, 'guest')
           return
         }
         if (msg.type !== 'hello') return
@@ -563,6 +790,9 @@ async function main(): Promise<void> {
             return target?.kind === 'spot' ? { kind: 'spot', spotMul: target.spotMul } : null
           },
         })
+        // 共享鱼饵(票 #75,spec §1.2「房主装备什么,双方抛竿都吃该效果、都从
+        // 共享库存扣」):客人竿与本竿走同一饵效果来源(世界钱包)
+        netHostGuest.setBaitEffectSource(baitEffectSource(wallet))
         // 漂位横向错开(票 #74,spec §4.2):房主机自己 −8 / 对方(客人)+8
         director.setBobberOffset(BOBBER_OFFSET_HOST)
         transport.send(netMessage('welcome', { world: netWorldSnapshot() }))
@@ -804,8 +1034,12 @@ async function main(): Promise<void> {
           collection.acknowledgeCompletion()
         }
         guestPack.addFish(gv.fish.id, netHostGuest.caughtQuality)
-        // world 变更即发(暂挂捕获沿:执行器与脏标单点归 #75,届时整体收编)
-        netTransport?.send(netMessage('world', netWorldSnapshot()))
+        // world 变更即发(票 #75 收编:执行器是唯一脏标点,world 发送只从这出)
+        executor.markDirty()
+        // 一次性演出下行(spec §1.2 图鉴行「大满贯…演出双方同看」+ §2.2 event
+        // 目录「图鉴新登记」):新收录 toast 与大满贯演出双方同看
+        if (decision.newEntry) netTransport?.send(netMessage('event', { audience: 'both', kind: 'new-entry' }))
+        if (decision.grandSlam) netTransport?.send(netMessage('event', { audience: 'both', kind: 'grand-slam' }))
       }
       prevGuestPhase = gv.phase
     }
@@ -818,23 +1052,27 @@ async function main(): Promise<void> {
     // 过场中同样不响应(输入锁定的组成部分,票 #35)
     // 宝箱(票 #41)同样仅待机响应:开箱是世界动作,垂钓中不结算;已开箱
     // open() 返回 false = 不结算不弹提示(一次性判定单点在 ChestOpenedStore)
-    // 客人会话中不响应(票 #72:世界动作全歇,意图上行归 #74/#75)
-    if (pressed && !director.inputLocked && !netGuestActive) {
+    // 客人会话中恢复世界动作(票 #75,spec §1.2「商店对客人完全开放」):面板
+    // 打开走本地(读数 = 快照镜像),开箱走意图上行(收益在房主结算,回执一个
+    // RTT);门禁相位 = 镜像竿相(垂钓权威在房主,与面板族同一读数)
+    if (pressed && !director.inputLocked) {
       const intent = stallPressAction(panelOpen, nearestTarget?.kind ?? null)
       if (intent === 'close-panel') openPanel()?.close()
       else if (intent === 'open-shop') shopPanel.open()
       else if (intent === 'open-storage') storagePanel.open()
       else if (intent === 'open-board') orderPanel.open()
-      else if (intent === 'open-chest' && core.phase === 'idle') {
+      else if (intent === 'open-chest' && rodPhase() === 'idle') {
         const chestId = nearestTarget?.chestId
-        if (chestId && chests.open(chestId)) {
-          const def = chestDef(chestId)
-          if (def) {
-            grantChestLoot(def, wallet, backpack)
-            toasts.showText(chestOpenToastText(def))
+        if (chestId) {
+          const outcome = executor.execute({ kind: 'open-chest', chestId }, netGuestActive ? 'guest' : 'host')
+          // 房主/单人同步路径:开箱即弹内容摘要;客人 = 意图上行,摘要随 outcome
+          // 事件回执送达(routeIntentOutcome),本拍不给反馈(不做乐观反馈)
+          if (!netGuestActive && outcome === 'ok') {
+            const def = chestDef(chestId)
+            if (def) toasts.showText(chestOpenToastText(def))
           }
         }
-      } else if (intent === 'read-narrative' && core.phase === 'idle') {
+      } else if (intent === 'read-narrative' && rodPhase() === 'idle') {
         const narrative = nearestTarget?.text
         if (narrative) toasts.showNarrative(narrative)
       }
@@ -858,7 +1096,11 @@ async function main(): Promise<void> {
     // 交互浮签供给(垂钓门禁 idle ∧ 无面板 ∧ 范围内有交互点):渲染层另有非
     // idle 兜底;钓位名进浮签(票 #38,spec §3:「深湾 · 抛竿」),其余 kind 沿
     // 动作短词。已开宝箱不供给浮签(票 #41):空箱外观即状态,「开启」浮签不再误导
-    const chestOpened = nearestTarget?.kind === 'chest' && chests.isOpen(nearestTarget.chestId ?? '')
+    // 已开宝箱不供给浮签(票 #41「空箱外观即状态」);客人会话中按客人已开集
+    // (快照镜像,票 #75「各记各的」——房主开过的箱子对客人仍是可开的)
+    const chestOpened =
+      nearestTarget?.kind === 'chest' &&
+      (netGuestActive ? netWorldMirror.hasOpenedChest(nearestTarget.chestId ?? '') : chests.isOpen(nearestTarget.chestId ?? ''))
     const promptState =
       rodPhase() === 'idle' && nearestTarget && !chestOpened
         ? { x: nearestTarget.x, y: nearestTarget.y, label: interactionPromptText(nearestTarget) }
@@ -994,6 +1236,9 @@ async function main(): Promise<void> {
         grantLoot(chestLoot, wallet, backpack)
         toasts.showText(fishingChestToastText(chestLoot))
       }
+      // world 变更即发(票 #75):房主捕获同样改世界(背包/图鉴/成长),执行器
+      // 是唯一脏标点——客人屏的图鉴进度与成长随快照保持同源
+      executor.markDirty()
     }
     // —— 音效:相位边沿触发(映射纯函数查表;静音时播放器空操作)——
     // 抛竿入水 = 进入 waiting 边沿;咬钩 = 进入 bite 边沿;捕获/脱钩 = 结算相位边沿。
@@ -1035,30 +1280,37 @@ async function main(): Promise<void> {
     // 单人/房主 = 核心本体(结构化匹配,HudInput 与 CoreLoop 同形零适配)
     hud.update(
       netGuestActive && netGuestRodMirror !== null
-        ? guestHudInput(core.env, netGuestRodMirror.rodState, netGuestRodMirror.score)
+        ? guestHudInput(guestEnv(), netGuestRodMirror.rodState, netGuestRodMirror.score)
         : core,
     )
     // 经济常驻展示(票 #17 故事 2/10,review 修复):金币余额与装备饵余量上顶栏,
     // 内容变化才重写 DOM(hud 既有守卫);垂钓进行中商店不可开,饵余量由此常驻可见,
     // 耗尽(文案 null)自动隐藏。文案派生:baitBadgeText ← equippedBaitView ← 钱包
-    hud.setCoins(wallet.coins())
-    hud.setBaitBadge(baitBadgeText(equippedBaitView(wallet)))
+    // 经济常驻展示(票 #17 → 票 #75 分流):金币/饵 = 共享池,客人会话中读
+    // world 快照镜像(双端同值,「双端金币同涨」的客人侧读数),单人/房主读本地
+    hud.setCoins(walletView.coins())
+    hud.setBaitBadge(baitBadgeText(equippedBaitView(walletView)))
+    // 成长常驻展示:客人 = 房主成长只读镜像(快照下行,spec §1.1),单人/房主本地;
+    // 文案变化才写 DOM(hud 哨兵),客人拾到快照即亮
+    hud.setProgression(progressionDisplay().level, progressionDisplay().rodName)
+    // 重开入口(spec §1.1「重开入口仅房主可得」):客人会话中禁用
+    hud.setResetEnabled(!netGuestActive)
     // 顶栏倒计时(票 #24):限时逐秒「1:23」,无限 null 即隐藏(切回无残留);
     // 文案变化才重写 DOM(hud 既有守卫),不逐帧刷新
     hud.setCountdown(countdownBadgeText(core.mode, core.timeRemaining))
     // 图鉴面板:入口可用性、自动收起、进度刷新(打开时核心循环照常推进)
-    collectionPanel.update(core)
+    collectionPanel.update({ phase: rodPhase() })
     // 商店面板(票 #20 → #36 摊位交互):离开待机自动收起、余额/库存/竿状态刷新(打开时游戏照常推进)
-    shopPanel.update(core)
+    shopPanel.update({ phase: rodPhase() })
     // 模式面板(票 #24):入口可用性(仅待机)、自动收起、局毕自动回面板、当前模式与纪录刷新
     modePanel.update(core)
     // 背包面板(票 #40):入口可用性(待机/蓄力/等待)、自动收起、堆叠刷新(打开时游戏照常推进)
-    backpackPanel.update(core)
+    backpackPanel.update({ phase: rodPhase() })
     // 储物箱面板(票 #40):离开待机自动收起、两栏内容刷新(打开时游戏照常推进)
-    storagePanel.update(core)
+    storagePanel.update({ phase: rodPhase() })
     // 公告板面板(票 #55):离开待机自动收起、当前订单与持有进度刷新
     // (打开时游戏照常推进——垂钓中可积累,交付不限时)
-    orderPanel.update(core)
+    orderPanel.update({ phase: rodPhase() })
     // 联机面板(票 #71):入口可用性(仅 idle)、离开待机自动收起;
     // 已连接会话不受面板开合影响(收起 ≠ 断开)
     netPanel.update(core)

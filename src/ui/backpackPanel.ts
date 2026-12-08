@@ -1,7 +1,8 @@
-import type { BackpackEntry, BackpackStore, CollectibleEntry } from '../core/backpack'
-import type { CoreLoop } from '../core/coreLoop'
+import type { BackpackEntry, CollectibleEntry } from '../core/backpack'
+import type { LoopPhase } from '../core/types'
 import { collectibleName } from '../core/collectibles'
 import { FISH } from '../core/fishCatalog'
+import type { BackpackView } from './economyViews'
 import { backpackPanelAllowed } from './backpackPanelPolicy'
 import { PanelExclusion } from './panelExclusion'
 import { qualityLabel } from './qualityLabel'
@@ -35,8 +36,8 @@ export class BackpackPanel {
   private collectibleSignature: string | null = null
 
   constructor(
-    // 只读消费背包堆叠(渔获 + 收藏品两分区)
-    private backpack: BackpackStore,
+    // 只读消费背包堆叠(渔获 + 收藏品两分区;客人 = 会话包镜像)
+    private backpack: BackpackView,
     // 面板互斥协调器:构造时自注册,打开时经它收起其余面板
     private exclusion?: PanelExclusion,
   ) {
@@ -70,9 +71,10 @@ export class BackpackPanel {
     this.setOpen(false)
   }
 
-  /** 每帧调用:同步入口可用性、禁用阶段自动收起、打开时刷新两分区(变化才写 DOM) */
-  update(core: CoreLoop): void {
-    this.allowed = backpackPanelAllowed(core.phase)
+  /** 每帧调用:同步入口可用性、禁用阶段自动收起、打开时刷新两分区(变化才写 DOM)。
+   * 相位来源 = 组合根供给(客人会话中 = 镜像竿相)。 */
+  update(phaseSource: { phase: LoopPhase }): void {
+    this.allowed = backpackPanelAllowed(phaseSource.phase)
     this.entryBtn.disabled = !this.allowed
     if (this.opened && !this.allowed) this.setOpen(false)
     if (this.opened) this.refresh()

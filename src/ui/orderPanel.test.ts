@@ -7,7 +7,7 @@ import { Rng } from '../core/rng'
 import type { FishQuality } from '../core/types'
 import { WalletStore } from '../core/wallet'
 import { memoryStorage } from '../testing/memoryStorage'
-import { deliverOrderOutcome } from './economyWiring'
+import { IntentExecutor } from '../net/intentExecutor'
 import { OrderPanel } from './orderPanel'
 import { PanelExclusion } from './panelExclusion'
 
@@ -16,9 +16,10 @@ const HOLD = { holding: true, moveX: 0, moveY: 0 }
 
 /**
  * 公告板面板(票 #55):查看订单、交付(扣背包渔获、酬金入钱包)、出新单。
- * 全链走真实 store 与真实接线(deliverOrderOutcome)——面板缝的行为断言
- * 即组合层集成(组合根以同一形态注入;shopPanel.test 的展示缝先例 + 桩
- * 点击承接)。测试环境为 node(无 DOM):最小元素替身沿 shopPanel.test,
+ * 全链走真实 store 与真实接线(意图执行器,票 #75:交付单源迁执行器,
+ * 客人包为空时两包合计退化为单包行为)——面板缝的行为断言即组合层集成
+ * (组合根以同一形态注入;shopPanel.test 的展示缝先例 + 桩点击承接)。
+ * 测试环境为 node(无 DOM):最小元素替身沿 shopPanel.test,
  * 额外支持 addEventListener 捕获 + click() 驱动交付钮。
  */
 
@@ -90,7 +91,20 @@ function makePanel(order: { fishId: string; minQuality: FishQuality; count: numb
   const wallet = new WalletStore(memoryStorage())
   const backpack = new BackpackStore(FISH.map(f => f.id))
   const core = new CoreLoop(new Rng(1))
-  const panel = new OrderPanel(board, backpack, deliverOrderOutcome(board, backpack, wallet))
+  const executor = new IntentExecutor({
+    wallet,
+    orders: board,
+    backpack,
+    guestPack: new BackpackStore(FISH.map(f => f.id)),
+    storageBox: new BackpackStore(FISH.map(f => f.id)),
+    chests: { isOpen: () => false, open: () => false } as never,
+    progression: { isRodUnlocked: () => false, rod: () => ({ id: 'zhugan', name: '竹竿' }), purchaseRod: () => null, level: () => 1 } as never,
+    guestOpenedChests: new Set<string>(),
+    onWorldChanged: () => {},
+    emitEvent: () => {},
+    onRodPurchased: () => {},
+  })
+  const panel = new OrderPanel(board, backpack, () => executor.execute({ kind: 'deliver-order' }, 'host'))
   return { panel, board, backpack, wallet, core }
 }
 
@@ -187,7 +201,7 @@ describe('OrderPanel:开关口径(互斥/自动收起/关闭)', () => {
     const panel = new OrderPanel(
       board,
       new BackpackStore(FISH.map(f => f.id)),
-      deliverOrderOutcome(board, new BackpackStore(FISH.map(f => f.id)), new WalletStore(memoryStorage())),
+      () => 'ok', // 互斥用例只看开关口径,交付回调桩成恒成功
       exclusion,
     )
     panel.open()

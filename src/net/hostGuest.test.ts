@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { CoreLoop } from '../core/coreLoop'
 import type { InteractionTargetView } from '../core/coreLoop'
+import { baitEffectSource } from '../ui/economyWiring'
 import { Rng } from '../core/rng'
+import { WalletStore } from '../core/wallet'
+import { memoryStorage } from '../testing/memoryStorage'
 import { WORLD_MAPS } from '../world/maps'
 import { parseInteractionSpots } from '../world/interactions'
 import { GUEST_SEED_SALT, HostGuestRod, sessionGuestRng } from './hostGuest'
@@ -149,5 +152,42 @@ describe('竿装备镜像(票 #74,spec §1.1 成长只读镜像:客人的竿 = �
     expect(snap.castX).toBe(408)
     expect(snap.castY).toBe(248)
     expect(snap.fishId).toBeNull()
+  })
+})
+
+describe('共享鱼饵(票 #75,spec §1.2「房主装备什么,双方抛竿都吃该效果、都从共享库存扣」)', () => {
+  /** 蓄满抛竿进入 waiting(economyWiring.test 的 castFull 同款驱动,经 HostGuestRod 电平缝) */
+  function castFull(rod: HostGuestRod): void {
+    rod.update(DT, true)
+    for (let i = 0; i < Math.round(1 / DT); i++) rod.update(DT, true)
+    rod.update(DT, false)
+  }
+
+  function rodAtSpot(): HostGuestRod {
+    const rod = new HostGuestRod({ seed: 1, weather: 'sunny', hue: 0, interactionSource: () => ({ kind: 'spot' }) })
+    const spot = villageSpot()
+    rod.applyPosition({ mapId: 'village', x: spot.x, y: spot.y, facing: 'down' })
+    return rod
+  }
+
+  it('注入共享来源后客人抛竿:从共享库存消耗恰好一支(效果与房主同源)', () => {
+    const wallet = new WalletStore(memoryStorage())
+    wallet.grantBait('xianger', 2)
+    wallet.equip('xianger')
+    const rod = rodAtSpot()
+    rod.setBaitEffectSource(baitEffectSource(wallet))
+    castFull(rod)
+    expect(rod.view.phase).toBe('waiting')
+    expect(wallet.baitCount('xianger')).toBe(1)
+  })
+
+  it('未注入来源:客人竿抛竿不消耗共享库存(#74 现状 = 缺省逐位一致)', () => {
+    const wallet = new WalletStore(memoryStorage())
+    wallet.grantBait('xianger', 2)
+    wallet.equip('xianger')
+    const rod = rodAtSpot()
+    castFull(rod)
+    expect(rod.view.phase).toBe('waiting')
+    expect(wallet.baitCount('xianger')).toBe(2)
   })
 })

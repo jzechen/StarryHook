@@ -1,5 +1,5 @@
 import type { BarParams } from '../config'
-import type { Facing, FishQuality, LoopPhase, MapId } from '../core/types'
+import type { Facing, FishQuality, LoopPhase, MapId, Weather } from '../core/types'
 
 /**
  * 联机协议(票 #71,spec #69 §2.2「传输与协议」):单条 reliable+ordered
@@ -126,15 +126,25 @@ export interface ItemStack {
   count: number
 }
 
+/** 当前订单的世界快照形态(与 core/orderBoard.OrderDef 同形,协议侧自持定义) */
+export interface OrderSnapshot {
+  fishId: string
+  minQuality: FishQuality
+  count: number
+}
+
 /**
  * world 快照(spec §2.2:金币、图鉴、订单、双方背包、储物箱、客人已开宝箱集、
  * 饵库存与装备位、房主等级竿档);变更即发 + hello 时全量。
- * 字段级定稿归 #72(意图执行器落点),本票先钉目录形状供 round-trip。
+ * 票 #75 字段级定稿:orders 收窄为订单快照(队列制一单,数组承载);新增
+ * `hostRodUnlocked`(竿可用性全集 = 等级解锁 ∪ 已购——客人商店「已拥有」
+ * 判定需要全集,等级 + 当前竿名推导不出已购早鸟竿)与 `weather`(spec §1.3
+ * 「世界只有一份天气」;#74 移交的客人环境徽章同源裁决)。
  */
 export interface WorldSnapshot {
   coins: number
   collection: readonly string[]
-  orders: readonly unknown[]
+  orders: readonly OrderSnapshot[]
   backpack: readonly ItemStack[]
   guestBackpack: readonly ItemStack[]
   storage: readonly ItemStack[]
@@ -143,6 +153,8 @@ export interface WorldSnapshot {
   baitEquipped: string | null
   hostLevel: number
   hostRod: string
+  hostRodUnlocked: readonly string[]
+  weather: Weather
 }
 
 /** welcome:内嵌首个 world(spec §2.4 加入流程) */
@@ -389,6 +401,19 @@ function isItemStackArray(x: unknown): x is ItemStack[] {
   return Array.isArray(x) && x.every(isItemStack)
 }
 
+function isOrderSnapshot(x: unknown): x is OrderSnapshot {
+  return (
+    isObj(x) &&
+    isStr(x.fishId) &&
+    (x.minQuality === 'normal' || x.minQuality === 'silver' || x.minQuality === 'gold') &&
+    isInt(x.count) &&
+    x.count >= 0
+  )
+}
+
+const WEATHER_VALUES: readonly string[] = ['sunny', 'rain']
+const isWeather = (x: unknown): x is Weather => isStr(x) && (WEATHER_VALUES as readonly string[]).includes(x)
+
 function isWorld(env: Record<string, unknown>): boolean {
   const p = env.payload
   return (
@@ -396,6 +421,7 @@ function isWorld(env: Record<string, unknown>): boolean {
     isNum(p.coins) &&
     isStrArray(p.collection) &&
     Array.isArray(p.orders) &&
+    p.orders.every(isOrderSnapshot) &&
     isItemStackArray(p.backpack) &&
     isItemStackArray(p.guestBackpack) &&
     isItemStackArray(p.storage) &&
@@ -406,7 +432,9 @@ function isWorld(env: Record<string, unknown>): boolean {
     isInt(p.hostLevel) &&
     p.hostLevel >= 0 &&
     isStr(p.hostRod) &&
-    p.hostRod !== ''
+    p.hostRod !== '' &&
+    isStrArray(p.hostRodUnlocked) &&
+    isWeather(p.weather)
   )
 }
 
