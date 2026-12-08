@@ -1064,12 +1064,16 @@ async function main(): Promise<void> {
       else if (intent === 'open-chest' && rodPhase() === 'idle') {
         const chestId = nearestTarget?.chestId
         if (chestId) {
-          const outcome = executor.execute({ kind: 'open-chest', chestId }, netGuestActive ? 'guest' : 'host')
-          // 房主/单人同步路径:开箱即弹内容摘要;客人 = 意图上行,摘要随 outcome
-          // 事件回执送达(routeIntentOutcome),本拍不给反馈(不做乐观反馈)
-          if (!netGuestActive && outcome === 'ok') {
-            const def = chestDef(chestId)
-            if (def) toasts.showText(chestOpenToastText(def))
+          if (netGuestActive) {
+            // 客人 = 意图上行(开箱是世界变更,权威在房主;摘要随 outcome 事件
+            // 回执送达 routeIntentOutcome,本拍不给反馈,不做乐观反馈)
+            sendIntent({ kind: 'open-chest', chestId })
+          } else {
+            // 房主/单人 = 进程内直调(执行器是唯一世界变更单点)
+            if (executor.execute({ kind: 'open-chest', chestId }, 'host') === 'ok') {
+              const def = chestDef(chestId)
+              if (def) toasts.showText(chestOpenToastText(def))
+            }
           }
         }
       } else if (intent === 'read-narrative' && rodPhase() === 'idle') {
