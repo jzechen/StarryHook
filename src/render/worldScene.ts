@@ -157,6 +157,7 @@ export class WorldScene {
   private chestSprites: ChestSprite[] = []
   /** 静态农夫(票 #36 摊位场景件):立于摊板之后的摊主立绘 */
   private farmer: Sprite
+  /** 涟漪与鱼线(世界层):远端段与本机段共用同一 Graphics(先后各画各段) */
   private ripples = new Graphics()
   private line = new Graphics()
   private chargeBar = new Graphics()
@@ -321,6 +322,9 @@ export class WorldScene {
     })
     this.bang.anchor.set(0.5)
     this.bang.visible = false
+    // label 供场景树测试定位(沿 player-body 等先例)
+    this.ripples.label = 'ripples'
+    this.line.label = 'line'
 
     const bobber = new Sprite(textures.bobber)
     bobber.anchor.set(0.5)
@@ -671,6 +675,12 @@ export class WorldScene {
     // 漂位按玩家横向固定错开(remote.bobberOffset,房主 −8/客人 +8,纯渲染层
     // 偏移);小游戏面板镜像到屏幕左侧(自己的在右,双方同开不重叠)。跨图
     // (导演裁决为 null)/无客人 = 全套隐藏;重现首帧不推行走相位(防瞬移伪影)。
+    // 鱼线/涟漪是远端段与本机段**共用**的 Graphics:逐帧 clear 每帧一次且必须
+    // 先于远端块(review 修复)——此前 clear 在本机段,同帧稍后执行,会把远端
+    // 段刚画下的笔画抹掉(仅远端垂钓时帧末两画布恒为空,鱼线/涟漪永不可见);
+    // 提前后远端段先画、本机段后画,两段笔画共存,单人路径逐位不变。
+    this.line.clear()
+    this.ripples.clear()
     if (remote) {
       const rv = remote.view
       // 远端浮标落点(世界像素;同款水域钳制 + 该玩家的横向错开偏移)
@@ -894,8 +904,7 @@ export class WorldScene {
     if (caughtEdge) this.splash.spawn(tx, ty)
     this.splash.update(dt)
 
-    // 鱼线(世界层,随相机滚动)
-    this.line.clear()
+    // 鱼线(世界层,随相机滚动;clear 已在帧首远端块之前做过——共享画布两段共存)
     if (showBobber) {
       this.line
         .moveTo(Math.round(core.px), Math.round(core.py) - 13)
@@ -903,8 +912,7 @@ export class WorldScene {
         .stroke({ width: 1, color: 0xe8f4f8, alpha: 0.55 })
     }
 
-    // 涟漪
-    this.ripples.clear()
+    // 涟漪(clear 同上,帧首一次)
     if (showBobber && core.phase !== 'minigame') {
       for (let i = 0; i < 3; i++) {
         const p = (t * 0.55 + i / 3) % 1

@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { CoreLoop } from '../core/coreLoop'
 import type { InteractionTargetView } from '../core/coreLoop'
+import type { MapId } from '../core/types'
 import { baitEffectSource } from '../ui/economyWiring'
 import { Rng } from '../core/rng'
 import { WalletStore } from '../core/wallet'
 import { memoryStorage } from '../testing/memoryStorage'
 import { WORLD_MAPS } from '../world/maps'
 import { parseInteractionSpots } from '../world/interactions'
-import { GUEST_SEED_SALT, HostGuestRod, sessionGuestRng } from './hostGuest'
+import { GUEST_SEED_SALT, guestSpotSource, HostGuestRod, sessionGuestRng } from './hostGuest'
 
 /**
  * 房主侧客人竿(票 #72,spec #69 §2.1「客人的竿 = 房主侧第二个 CoreLoop 实例」):
@@ -69,6 +70,96 @@ describe('网络位置覆盖(#66 数据点:公开字段直写,覆盖后再 updat
     rod.update(DT)
     expect(Number.isFinite(rod.view.px)).toBe(true)
     expect(Number.isFinite(rod.view.py)).toBe(true)
+  })
+})
+
+describe('碰撞世界随客人 mapId 重绑(review 修复:第二实例缺省 480×270 单屏世界)', () => {
+  it('实图位置不被钳进缺省单屏世界:applyPosition(900,400) → update → 位置保持', () => {
+    // 缺省世界 480×270,内缩脚部盒后钳制点 (475,267)——实图 960×416 内的合法
+    // 位置必须原样保留(零移动积分对可行走点是恒等变换)
+    const rod = makeRod()
+    rod.applyPosition({ mapId: 'village', x: 900, y: 400, facing: 'down' })
+    rod.update(DT)
+    expect(rod.view.px).toBe(900)
+    expect(rod.view.py).toBe(400)
+  })
+
+  it('抛竿锚点随实图位置:界外区域抛竿 castX/castY 记在网络位置,不记钳制点', () => {
+    const rod = new HostGuestRod({
+      seed: 1,
+      weather: 'sunny',
+      hue: 0,
+      interactionSource: () => ({ kind: 'spot' }),
+    })
+    const spot = villageSpot()
+    rod.applyPosition({ mapId: 'village', x: spot.x, y: spot.y, facing: 'down' })
+    rod.update(DT, true)
+    for (let i = 0; i < Math.round(1 / DT); i++) rod.update(DT, true)
+    rod.update(DT, false)
+    expect(rod.view.phase).toBe('waiting')
+    expect(rod.view.castX).toBe(spot.x)
+    expect(rod.view.castY).toBe(spot.y)
+  })
+
+  it('客人换图随行重绑:跨图后的位置样本按新图边界积分(村舍 → 河谷)', () => {
+    const rod = makeRod()
+    rod.applyPosition({ mapId: 'village', x: 100, y: 100, facing: 'down' })
+    rod.update(DT)
+    rod.applyPosition({ mapId: 'river', x: 800, y: 300, facing: 'left' })
+    rod.update(DT)
+    expect(rod.view.px).toBe(800)
+    expect(rod.view.py).toBe(300)
+    expect(rod.view.facing).toBe('left')
+  })
+
+  it('同图重复样本不重复重绑(30Hz 位置流零额外构造开销)', () => {
+    const rod = makeRod()
+    rod.applyPosition({ mapId: 'village', x: 100, y: 100, facing: 'down' })
+    rod.update(DT)
+    const before = rod.view.px
+    for (let i = 0; i < 30; i++) {
+      rod.applyPosition({ mapId: 'village', x: 100, y: 100, facing: 'down' })
+      rod.update(DT)
+    }
+    expect(rod.view.px).toBe(before)
+  })
+
+  it('未知 mapId(decode 只验非空串)不构造碰撞世界:保持原绑定,不抛', () => {
+    const rod = makeRod()
+    rod.applyPosition({ mapId: 'village', x: 100, y: 100, facing: 'down' })
+    rod.update(DT)
+    expect(() => {
+      rod.applyPosition({ mapId: '不存在的图' as MapId, x: 100, y: 100, facing: 'down' })
+      rod.update(DT)
+    }).not.toThrow()
+    expect(rod.view.px).toBe(100)
+  })
+})
+
+describe('guestSpotSource(组合根装配缝,review 修复:decode 信任边界消费侧裁决)', () => {
+  /** 组合根同款解析(按 mapId 惰性解析在组合根,测试直连) */
+  const villageSpotsOf = (): ReturnType<typeof parseInteractionSpots> =>
+    parseInteractionSpots(WORLD_MAPS.village.objects, WORLD_MAPS.village.tileWidth)
+
+  it('未知 mapId:返回 null,不抛(decode 只验非空串,语义键由消费侧裁决)', () => {
+    expect(() =>
+      guestSpotSource({ mapId: '不存在的图' as MapId, x: 100, y: 100, facing: 'down' }, villageSpotsOf),
+    ).not.toThrow()
+    expect(guestSpotSource({ mapId: '不存在的图' as MapId, x: 100, y: 100, facing: 'down' }, villageSpotsOf)).toBeNull()
+  })
+
+  it('无位置流(未进场):返回 null', () => {
+    expect(guestSpotSource(null, villageSpotsOf)).toBeNull()
+  })
+
+  it('已知 mapId 且站在钓位范围:返回钓位门禁读数(主线行为不变)', () => {
+    const spot = villageSpot()
+    const target = guestSpotSource({ mapId: 'village', x: spot.x, y: spot.y, facing: 'down' }, villageSpotsOf)
+    expect(target?.kind).toBe('spot')
+  })
+
+  it('已知 mapId 但范围内无交互点:返回 null', () => {
+    expect(guestSpotSource({ mapId: 'village', x: 10, y: 10, facing: 'down' }, villageSpotsOf)).toBeNull()
   })
 })
 

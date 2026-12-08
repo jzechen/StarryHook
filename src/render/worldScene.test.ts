@@ -905,3 +905,35 @@ describe('远端垂钓演出(票 #74,spec §4.2「垂钓演出双端同图」)',
     expect(findLabeled(ui(), 'remote-mg-track').visible).toBe(false)
   })
 })
+
+describe('远端鱼线与涟漪(review 修复:共享 Graphics 的 clear 时序)', () => {
+  it('仅远端垂钓(本机 idle)时帧末鱼线/涟漪仍有笔画:共享画布的本机段 clear 不得抹掉远端笔画', () => {
+    const { app, world } = fakeApp()
+    const scene = new WorldScene(app, fakeTextures(), village)
+    // 本机 idle(无本机浮标/鱼线)+ 远端 waiting(远端浮标/鱼线/涟漪齐画)
+    scene.update(fakeCore('idle'), 0.5, 0.016, null, null, false, remoteFishing('waiting'))
+    const line = findLabeled(world(), 'line') as Graphics
+    const ripples = findLabeled(world(), 'ripples') as Graphics
+    expect(line.context.instructions.length).toBeGreaterThan(0)
+    expect(ripples.context.instructions.length).toBeGreaterThan(0)
+  })
+
+  it('双端同钓:远端与本机两段鱼线同帧共存(指令数多于任一段单独绘制)', () => {
+    const countLine = (withRemote: boolean, withOwn: boolean): number => {
+      const { app, world } = fakeApp()
+      const scene = new WorldScene(app, fakeTextures(), village)
+      const own = fakeCore(withOwn ? 'waiting' : 'idle')
+      own.castX = 408
+      own.castY = 248
+      scene.update(own, 0.5, 0.016, null, null, false, withRemote ? remoteFishing('waiting') : null)
+      return (findLabeled(world(), 'line') as Graphics).context.instructions.length
+    }
+    const ownOnly = countLine(false, true)
+    const remoteOnly = countLine(true, false)
+    const both = countLine(true, true)
+    expect(ownOnly).toBeGreaterThan(0)
+    expect(remoteOnly).toBeGreaterThan(0)
+    expect(both).toBeGreaterThan(ownOnly)
+    expect(both).toBeGreaterThan(remoteOnly)
+  })
+})

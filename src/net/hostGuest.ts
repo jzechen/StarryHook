@@ -1,8 +1,11 @@
 import type { BarParams } from '../config'
-import { CoreLoop, type BaitEffect, type InteractionSource } from '../core/coreLoop'
+import { CoreLoop, type BaitEffect, type InteractionSource, type InteractionTargetView } from '../core/coreLoop'
 import type { CoreView } from '../core/coreView'
 import { Rng, deriveSeed } from '../core/rng'
 import type { FishQuality, MapId, Weather } from '../core/types'
+import { nearestInteraction, type InteractionSpotDef } from '../world/interactions'
+import { isKnownMapId, WORLD_MAPS } from '../world/maps'
+import { worldCollisionSource } from '../world/worldMap'
 import { rodSnapshot } from './rodSnapshot'
 import type { PosPayload, RodRenderState } from './protocol'
 
@@ -12,7 +15,9 @@ import type { PosPayload, RodRenderState } from './protocol'
  *
  * - 每帧 update:先以网络位置覆盖(px/py/facing 公开字段直写,#66 实测
  *   数据点;专用 setter 不必要),再以零移动输入推进核心状态机——移动
- *   权威在客人本地,房主侧只跟随。
+ *   权威在客人本地,房主侧只跟随。碰撞世界随客人 mapId 重绑(applyPosition,
+ *   镜像 director 装配纪律):第二实例缺省 480×270 单屏世界,不重绑会把
+ *   实图(960×416)内的网络位置逐帧钳进四分之一角(review 修复)。
  * - interact 查询绑客人最新位置(注入来源在 idle 按下时刻被查询):
  *   钓位半径 24px vs 30Hz 位置流 ≈2.3px/帧,无误拒。垂钓的 holding 电平
  *   上行与边沿推导归票 #74——本票来源查得到、按不下去(恒无按下边沿)。
@@ -26,6 +31,21 @@ export const GUEST_SEED_SALT = 0x51a4c3d7
 /** 客人竿会话 Rng:主种子派生,同主种子 → 同序列(?seed 可复现) */
 export function sessionGuestRng(mainSeed: number): Rng {
   return new Rng(deriveSeed(mainSeed, GUEST_SEED_SALT))
+}
+
+/**
+ * 客人钓位查询(组合根装配缝,review 修复):网络位置 → 「范围内最近交互点是
+ * 钓位」的门禁读数。decode 只验「mapId 为非空串」,语义键由消费侧裁决——
+ * 未知 mapId 直接返回 null(不拿它查 WORLD_MAPS、不抛),沿 isKnownMapId
+ * 既有守卫;无位置流(客人未进场)同样 null。
+ */
+export function guestSpotSource(
+  pos: PosPayload | null,
+  spotsOf: (mapId: MapId) => readonly InteractionSpotDef[],
+): InteractionTargetView | null {
+  if (!pos || !isKnownMapId(pos.mapId)) return null
+  const target = nearestInteraction(spotsOf(pos.mapId), pos.x, pos.y)
+  return target?.kind === 'spot' ? { kind: 'spot', spotMul: target.spotMul } : null
 }
 
 export interface HostGuestRodDeps {
@@ -42,6 +62,8 @@ export interface HostGuestRodDeps {
 export class HostGuestRod {
   private readonly rod: CoreLoop
   private latest: PosPayload | null = null
+  /** 已绑定碰撞世界的场景(随客人 mapId 重绑的比对基准;null = 尚未绑定) */
+  private boundMapId: MapId | null = null
   private readonly guestHue: number
 
   constructor(deps: HostGuestRodDeps) {
@@ -96,6 +118,17 @@ export class HostGuestRod {
   /** 网络位置流(30Hz;每帧 update 前覆盖移动) */
   applyPosition(pos: PosPayload): void {
     this.latest = pos
+    // 碰撞世界随客人场景重绑(review 修复,镜像 director.applyWarp 的装配纪律:
+    // 「碰撞来源随图注入 core.setWorldCollision」)。第二实例缺省 = 480×270 单屏
+    // 缺省世界(CoreLoop 构造缺省),而实际地图 960×416——每帧零移动积分的边界
+    // 钳制会把实图内的网络位置钳进左上四分之一角(x>475 / y>267 区域房主屏上
+    // 原地卡界,castX/castY 同记在钳制点,双端漂位错)。重绑实图后,零移动积分
+    // 对界内点是恒等变换;未知 mapId(decode 只验非空串,消费侧裁决语义键)不
+    // 构造来源,保持原绑定不抛。同图重复样本零开销(mapId 未变不重绑)。
+    if (pos.mapId !== this.boundMapId && isKnownMapId(pos.mapId)) {
+      this.boundMapId = pos.mapId
+      this.rod.setWorldCollision(worldCollisionSource(WORLD_MAPS[pos.mapId]))
+    }
   }
 
   /**
