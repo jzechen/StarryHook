@@ -136,10 +136,58 @@ describe('碰撞世界随客人 mapId 重绑(review 修复:第二实例缺省 48
   })
 })
 
+describe('客人竿水域随图对齐(rebind 一次绑全:碰撞 + 水域)', () => {
+  it('客人 pos 流到河谷:内层 area 随之切到河谷水域(此前恒缺省村舍池,出鱼池按错池 roll)', () => {
+    const rod = makeRod()
+    rod.applyPosition({ mapId: 'river', x: 500, y: 232, facing: 'left' })
+    rod.update(DT)
+    expect(rod.view.area).toBe('river')
+  })
+
+  it('客人 pos 流到湖畔:area 切湖(deriveWaterArea 单源,与 director 入图同缝)', () => {
+    const rod = makeRod()
+    rod.applyPosition({ mapId: 'lake', x: 480, y: 208, facing: 'up' })
+    rod.update(DT)
+    expect(rod.view.area).toBe('lake')
+  })
+
+  it('换图重绑:村→河,area 跟随(与碰撞世界同一 rebind 单点,无双入口)', () => {
+    const rod = makeRod()
+    rod.applyPosition({ mapId: 'village', x: 100, y: 100, facing: 'down' })
+    rod.update(DT)
+    expect(rod.view.area).toBe('pond')
+    rod.applyPosition({ mapId: 'river', x: 500, y: 232, facing: 'left' })
+    rod.update(DT)
+    expect(rod.view.area).toBe('river')
+  })
+
+  it('垂钓相不切水(setWater 仅 idle 既有语义):非 idle 保持原水域,回 idle 后由位置流补齐', () => {
+    const rod = makeRod()
+    rod.applyPosition({ mapId: 'village', x: 100, y: 100, facing: 'down' })
+    rod.update(DT)
+    ;(rod.view as CoreLoop).phase = 'waiting' // 垂钓相(view 即内核的既有测试姿态)
+    rod.applyPosition({ mapId: 'river', x: 500, y: 232, facing: 'left' })
+    rod.update(DT)
+    expect(rod.view.area).toBe('pond') // 非 idle:核心拒绝切水,原水域保持
+    ;(rod.view as CoreLoop).phase = 'idle'
+    rod.applyPosition({ mapId: 'river', x: 500, y: 232, facing: 'left' })
+    rod.update(DT)
+    expect(rod.view.area).toBe('river') // 回 idle:下一样本补齐(30Hz 位置流,无一次性窗口)
+  })
+})
+
 describe('guestSpotSource(组合根装配缝,review 修复:decode 信任边界消费侧裁决)', () => {
   /** 组合根同款解析(按 mapId 惰性解析在组合根,测试直连) */
   const villageSpotsOf = (): ReturnType<typeof parseInteractionSpots> =>
     parseInteractionSpots(WORLD_MAPS.village.objects, WORLD_MAPS.village.tileWidth)
+
+  it('钓位乘子透传(#38):命中带 spotMul 的钓位,倍率表原样随读数上行', () => {
+    const riverSpots = parseInteractionSpots(WORLD_MAPS.river.objects, WORLD_MAPS.river.tileWidth)
+    const mulSpot = riverSpots.find(s => s.kind === 'spot' && s.spotMul !== undefined)
+    if (!mulSpot) throw new Error('河谷图应有带 spotMul 的钓位物件')
+    const target = guestSpotSource({ mapId: 'river', x: mulSpot.x, y: mulSpot.y, facing: 'down' }, () => riverSpots)
+    expect(target).toStrictEqual({ kind: 'spot', spotMul: { qianzhuinian: 2 } })
+  })
 
   it('未知 mapId:返回 null,不抛(decode 只验非空串,语义键由消费侧裁决)', () => {
     expect(() =>
