@@ -301,6 +301,26 @@
       #net-end { margin-top: 10px; }
       #net-error { margin-top: 8px; opacity: .95; }
       #net-error[hidden] { display: none; }
+      /* 客人「离开房间」确认摘要(票 #77,spec §3.2 沿 #62):联机中态内的次级
+         块,列出将消失的物品(空包「无」占位);文案由面板按 netCopy 写入 */
+      #net-leave-box { margin-top: 10px; display: grid; gap: 6px; }
+      #net-leave-box[hidden] { display: none; }
+      #net-leave-lead { opacity: .9; }
+      #net-leave-hint { opacity: .7; }
+      #net-leave-row { display: flex; gap: 8px; margin-top: 2px; }
+      /* 客人断开屏(票 #77,spec §4.3 离场演出):全屏遮罩,#hud 内最后一位
+         (DOM 序即面板族之上);四件套文案由 DisconnectOverlay 写入,主按钮
+         「返回加入」回加入页(联机面板未联机态) */
+      #net-disconnect-overlay {
+        pointer-events: auto; position: absolute; inset: 0; z-index: 40;
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: 8px; text-align: center; padding: 16px;
+        color: var(--ui-canvas-text); background: rgba(28, 36, 25, 0.78);
+      }
+      #net-disconnect-overlay[hidden] { display: none; }
+      #net-disconnect-title { margin: 0; font-size: 24px; color: var(--ui-canvas-accent); text-shadow: var(--ui-canvas-text-shadow); }
+      #net-disconnect-sub { margin: 0; opacity: .95; }
+      #net-disconnect-hint { margin: 0 0 8px; opacity: .7; }
       /* QR 主流程(票 #76,spec §3.3):大码 ≥屏宽 70%(竖屏);横屏壳(锁定
          landscape)下方块受物理高度约束,显示边长策略取可用高度(qrRender
          qrDisplaySizePx 单源)。模块 pixelated 放大保边缘锐利——相机对扫时
@@ -579,10 +599,31 @@
           </div>
         </div>
         <div id="net-connected-view" hidden>
-          <div id="net-peer-line"></div><!-- 对方行:初始文本由 MultiplayerPanel 在连接建立沿写入 -->
+          <div id="net-peer-line"></div><!-- 对方行:初始文本由 MultiplayerPanel 在连接建立沿写入,状态签随帧翻(票 #77) -->
           <button id="net-end" type="button" class="pill net-soft">结束联机</button><!-- 初始文案由 MultiplayerPanel 按角色写(结束联机/离开房间) -->
+          <!-- 客人「离开房间」一次确认摘要(票 #77,spec §3.2 沿 #62:列出将消失
+               的物品):引导行/物品行/保留说明 + 取消/离开;静态行文案由面板按
+               netCopy 单源写入,物品摘要每开一次确认现取(会话包镜像) -->
+          <div id="net-leave-box" hidden>
+            <div id="net-leave-lead"></div>
+            <div id="net-leave-lines"></div>
+            <div id="net-leave-hint"></div>
+            <div id="net-leave-row">
+              <button id="net-leave-cancel" type="button" class="pill net-soft">取消</button>
+              <button id="net-leave-yes" type="button" class="pill net-soft">离开</button>
+            </div>
+          </div>
         </div>
         <div id="net-error" hidden></div><!-- 配对反馈:行内提示(无法识别/失败/超时/相机不可用),不用 alert -->
+      </div>
+      <!-- 客人断开屏(票 #77,spec §4.3 离场演出四件套):房主断线(含主动结束
+           联机/直接关闭/3s 静默判死)盖住客人画面的全屏演出;四行文案由
+           DisconnectOverlay 按 netCopy 单源写入(spec 定稿照抄),主按钮回加入页 -->
+      <div id="net-disconnect-overlay" hidden>
+        <h2 id="net-disconnect-title"></h2>
+        <p id="net-disconnect-sub"></p>
+        <p id="net-disconnect-hint"></p>
+        <button id="net-disconnect-back" type="button" class="pill net-soft">返回加入</button>
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>

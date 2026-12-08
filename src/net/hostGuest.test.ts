@@ -155,6 +155,64 @@ describe('竿装备镜像(票 #74,spec §1.1 成长只读镜像:客人的竿 = �
   })
 })
 
+describe('客人断线:竿停喂输入自然脱钩(票 #77,spec §2.5「零新增核心转移」)', () => {
+  /** 断线即停喂:此后 update 只喂 holding=false 电平(与 main.ts 断开沿同款) */
+  it('等待中断喂:等待 → 咬钩 → 窗口耗尽 → 脱钩(既有状态机自然走完)', () => {
+    const rod = new HostGuestRod({
+      seed: 1,
+      weather: 'sunny',
+      hue: 0,
+      interactionSource: () => ({ kind: 'spot' }),
+    })
+    const spot = villageSpot()
+    rod.applyPosition({ mapId: 'village', x: spot.x, y: spot.y, facing: 'down' })
+    rod.update(DT, true)
+    for (let i = 0; i < Math.round(1 / DT); i++) rod.update(DT, true)
+    rod.update(DT, false)
+    expect(rod.view.phase).toBe('waiting')
+    // 停喂后仅以空电平推进(断线沿之后房主侧不再收到 input,电平恒 false)
+    let bit = false
+    for (let i = 0; i < 60 * 10 && !bit; i++) {
+      rod.update(DT, false)
+      if (rod.view.phase === 'bite') bit = true
+    }
+    expect(bit).toBe(true)
+    expect(rod.view.fish).not.toBeNull()
+    let escaped = false
+    for (let i = 0; i < 60 * 10 && !escaped; i++) {
+      rod.update(DT, false)
+      if (rod.view.phase === 'escaped') escaped = true
+    }
+    expect(escaped).toBe(true)
+    expect(rod.score).toBe(0) // 脱钩不计分,客人会话得分不动
+  })
+
+  it('小游戏断喂:无输入 → 绿条坠落 → 进度流失 → 脱钩', () => {
+    const rod = new HostGuestRod({
+      seed: 1,
+      weather: 'sunny',
+      hue: 0,
+      interactionSource: () => ({ kind: 'spot' }),
+    })
+    const spot = villageSpot()
+    rod.applyPosition({ mapId: 'village', x: spot.x, y: spot.y, facing: 'down' })
+    rod.update(DT, true)
+    for (let i = 0; i < Math.round(1 / DT); i++) rod.update(DT, true)
+    rod.update(DT, false)
+    for (let i = 0; i < 60 * 10 && rod.view.phase === 'waiting'; i++) rod.update(DT, false)
+    rod.update(DT, true) // 窗口内起竿(断线前已进小游戏)
+    expect(rod.view.phase).toBe('minigame')
+    // 停喂:绿条无输入坠落,鱼脱开同步 → 进度流失至脱钩(零新增转移)
+    let escaped = false
+    for (let i = 0; i < 60 * 30 && !escaped; i++) {
+      rod.update(DT, false)
+      if (rod.view.phase === 'escaped') escaped = true
+    }
+    expect(escaped).toBe(true)
+    expect(rod.score).toBe(0)
+  })
+})
+
 describe('共享鱼饵(票 #75,spec §1.2「房主装备什么,双方抛竿都吃该效果、都从共享库存扣」)', () => {
   /** 蓄满抛竿进入 waiting(economyWiring.test 的 castFull 同款驱动,经 HostGuestRod 电平缝) */
   function castFull(rod: HostGuestRod): void {

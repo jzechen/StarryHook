@@ -3,6 +3,7 @@ import { decodePairingCode } from '../net/pairingCode'
 import { qrDisplaySizePx } from '../net/qrRender'
 import { QrScanSession, type QrCamera, type QrFrameDecoder } from '../net/qrScanSession'
 import { NET_COPY, netEntryBlockedReason } from '../net/netCopy'
+import { leaveVanishText } from '../net/leaveSummary'
 import type { NetRole } from '../net/protocol'
 import { multiplayerPanelAllowed } from './multiplayerPanelPolicy'
 import { PanelExclusion } from './panelExclusion'
@@ -110,6 +111,10 @@ export class MultiplayerPanel {
   private readonly errorEl: HTMLElement
   private readonly peerLineEl: HTMLElement
   private readonly endBtn: HTMLButtonElement
+  private readonly leaveBoxEl: HTMLElement
+  private readonly leaveLeadEl: HTMLElement
+  private readonly leaveLinesEl: HTMLElement
+  private readonly leaveHintEl: HTMLElement
   private opened = false
   private state: NetPanelState = 'idle'
   private role: NetRole = 'host'
@@ -131,6 +136,8 @@ export class MultiplayerPanel {
   private appearanceHue: number | null = null
   /** 色板钮与其色相的并行表(构造期一次;点选只迁移选中标记) */
   private swatchButtons: { hue: number; el: HTMLButtonElement }[] = []
+  /** 对方行写回哨兵(变化才写 DOM,update 每帧调用的廉价守卫) */
+  private lastPeerLine: string | undefined = undefined
 
   /** 渲染外观色板:变体逐一成钮(一次),选中标记随点迁移 */
   private renderAppearance(picker: AppearancePicker): void {
@@ -165,6 +172,18 @@ export class MultiplayerPanel {
       exclusion?: PanelExclusion
       /** 外观选席(票 #72;可选——未提供时面板其余行为不受影响) */
       appearance?: AppearancePicker
+      /**
+       * 对方竿相状态短签供给(票 #77,spec §3.2「联机中态:显示对方名与状态」;
+       * 可选——未提供时对方行保持连接建立沿的基础文案)。供给 = 组合根按会话
+       * 事实取对方区同源(opponentStatusText 派生);null = 单人/未进场不缀签。
+       */
+      peerStatus?: () => string | null
+      /**
+       * 将消失物品摘要供给(票 #77,spec §3.2「离开房间:主动离开的确认摘要
+       * 列出将消失的物品,沿 #62」;可选)。供给 = 组合根读客人会话包镜像
+       * (leaveVanishLines 派生);空表 = 面板以「无」占位。
+       */
+      leaveItems?: () => readonly string[]
     },
   ) {
     deps.exclusion?.register(this)
@@ -196,6 +215,16 @@ export class MultiplayerPanel {
     this.errorEl = document.getElementById('net-error')!
     this.peerLineEl = document.getElementById('net-peer-line')!
     this.endBtn = document.getElementById('net-end') as HTMLButtonElement
+    this.leaveBoxEl = document.getElementById('net-leave-box')!
+    this.leaveLeadEl = document.getElementById('net-leave-lead')!
+    this.leaveLinesEl = document.getElementById('net-leave-lines')!
+    this.leaveHintEl = document.getElementById('net-leave-hint')!
+    // 离开确认摘要的静态行(文案单源 NET_COPY,spec §3.2;构造期一次)
+    this.leaveLeadEl.textContent = NET_COPY.leaveVanishLead
+    this.leaveHintEl.textContent = NET_COPY.leaveVanishHint
+    ;(document.getElementById('net-leave-cancel') as HTMLButtonElement).textContent = NET_COPY.leaveCancel
+    ;(document.getElementById('net-leave-yes') as HTMLButtonElement).textContent = NET_COPY.leaveConfirm
+    this.leaveBoxEl.hidden = true
     if (deps.appearance) {
       this.appearanceHue = deps.appearance.hue
       this.renderAppearance(deps.appearance)
@@ -241,6 +270,14 @@ export class MultiplayerPanel {
       this.onTogglePairMode()
     })
     this.endBtn.addEventListener('click', () => {
+      this.onEndPressed()
+    })
+    document.getElementById('net-leave-cancel')!.addEventListener('click', () => {
+      this.closeLeaveConfirm()
+    })
+    document.getElementById('net-leave-yes')!.addEventListener('click', () => {
+      // 确认离开:一次确认即拆(spec §3.2),无二次确认
+      this.closeLeaveConfirm()
       deps.ports.endSession()
       this.resetToIdle()
     })
@@ -276,7 +313,9 @@ export class MultiplayerPanel {
     this.qrStage = null
     this.role = role
     this.state = 'connected'
-    this.peerLineEl.textContent = role === 'host' ? '已连接 · 对方:客人' : '已连接 · 对方:房主'
+    this.closeLeaveConfirm()
+    this.lastPeerLine = undefined // 新会话首帧必写(哨兵复位)
+    this.peerLineEl.textContent = this.basePeerLine()
     this.endBtn.textContent = role === 'host' ? '结束联机' : '离开房间'
     this.showError(null)
     this.renderViews()
@@ -291,6 +330,16 @@ export class MultiplayerPanel {
   }
 
   /**
+   * 打开面板回到加入页(票 #77:断开屏「返回加入」回加入页,spec §4.3):
+   * 沿入口策略「仅 idle 可开」把关,非 idle 静默不开(重开联机 pill 自行可入)。
+   */
+  openIdle(): void {
+    if (!multiplayerPanelAllowed(this.deps.core.phase)) return
+    this.resetToIdle()
+    this.setOpen(true)
+  }
+
+  /**
    * 每帧调用:入口可用性(仅 idle)、离开待机自动收起、扫码 tick(节流解码
    * 在会话内)与大码随窗口变化重排(仅展示态比较两个数字的哨兵)。
    */
@@ -298,6 +347,7 @@ export class MultiplayerPanel {
     const allowed = multiplayerPanelAllowed(core.phase)
     this.entryBtn.disabled = !allowed
     if (this.opened && !allowed) this.close()
+    this.updatePeerLine()
     this.scanSession?.tick()
     if (this.qrStage === 'show-offer' || this.qrStage === 'show-answer') {
       const w = window.innerWidth
@@ -306,6 +356,45 @@ export class MultiplayerPanel {
         this.renderQrCanvas(this.qrStage === 'show-offer' ? this.qrCanvasHostEl : this.qrCanvasGuestEl)
       }
     }
+  }
+
+  /** 对方行随帧翻状态签(spec §3.2「显示对方名与状态」):变化才写 DOM(哨兵) */
+  private updatePeerLine(): void {
+    if (this.state !== 'connected') return
+    const status = this.deps.peerStatus?.() ?? null
+    const line = status === null ? this.basePeerLine() : `${this.basePeerLine()} · ${status}`
+    if (line === this.lastPeerLine) return
+    this.lastPeerLine = line
+    this.peerLineEl.textContent = line
+  }
+
+  // —— 会话生命周期:结束联机 / 离开房间(票 #77,spec §3.2 联机中态) ——
+
+  /** 对方行基础文案(连接建立沿与每帧 update 共用;状态签缀尾) */
+  private basePeerLine(): string {
+    return this.role === 'host' ? '已连接 · 对方:客人' : '已连接 · 对方:房主'
+  }
+
+  /** 「结束联机」(房主)/「离开房间」(客人):客人先出确认摘要,房主即拆 */
+  private onEndPressed(): void {
+    if (this.role === 'guest') {
+      this.openLeaveConfirm()
+      return
+    }
+    this.deps.ports.endSession()
+    this.resetToIdle()
+  }
+
+  /** 打开确认摘要:引导行 + 将消失物品(顿号串接,空包「无」占位)+ 保留说明 */
+  private openLeaveConfirm(): void {
+    const items = this.deps.leaveItems?.() ?? []
+    this.leaveLinesEl.textContent = leaveVanishText(items) ?? NET_COPY.leaveVanishNone
+    this.leaveBoxEl.hidden = false
+  }
+
+  /** 收起确认摘要(取消/确认/会话散场沿共用) */
+  private closeLeaveConfirm(): void {
+    this.leaveBoxEl.hidden = true
   }
 
   // —— 配对入口(两条路径共用同一组端口) ——
@@ -573,6 +662,7 @@ export class MultiplayerPanel {
     this.pairingBusy = false
     this.guestAccepted = false
     this.qrStage = null
+    this.closeLeaveConfirm()
     this.myCodeEl.value = ''
     this.theirCodeEl.value = ''
     this.statusEl.textContent = ''

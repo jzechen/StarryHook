@@ -46,6 +46,34 @@ export const NET_COPY = {
   qrGuestScanStatus: '对准房主的二维码',
   /** 客人亮出 answer 后的状态行(spec 原文「连接中…」;与配对码回退态的 hostConnect 等待语同串) */
   qrGuestAnswerStatus: '连接中…',
+
+  // —— 会话生命周期(票 #77,spec §4.3 离场演出 + §3.2 联机中态)——
+  /**
+   * 房主侧 toast(spec §4.3 原文):客人离开(主动或掉线)统一一条,不区分;
+   * 消费点 = onPeerLeft 与 3s 静默判死两条路径(#71 的 main.ts 内联串收编进单源)。
+   */
+  guestLeft: '客人已离开',
+  /** 客人侧断开屏四件套(spec §4.3 定稿,照抄不重写):标题 */
+  disconnectTitle: '连接已断开',
+  /** 断开屏副句(spec §4.3 原文) */
+  disconnectSub: '与房主的连接已断开,本次联机结束',
+  /** 断开屏提示行(spec §4.3 原文) */
+  disconnectHint: '未寄存的渔获已散失,寄存储物箱才可保留',
+  /** 断开屏主按钮(spec §4.3 原文):回加入页 */
+  disconnectBack: '返回加入',
+  /**
+   * 客人「离开房间」确认摘要(spec §3.2「主动离开的确认摘要列出将消失的物品,
+   * 沿 #62」):摘要 = 引导行 + 物品行(顿号串接,空包以「无」占位)+ 保留提示行。
+   */
+  leaveVanishLead: '未寄存的物品将随离场消失:',
+  /** 空包占位(将消失物品一个也没有) */
+  leaveVanishNone: '无',
+  /** 保留说明行(储物箱寄存不受影响,GLOSSARY 客人词条口径) */
+  leaveVanishHint: '寄存进储物箱的物品会保留',
+  /** 确认摘要的取消钮 */
+  leaveCancel: '取消',
+  /** 确认摘要的离开钮(按下即拆会话,无二次确认) */
+  leaveConfirm: '离开',
 } as const
 
 /**

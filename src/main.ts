@@ -36,11 +36,14 @@ import { RemoteMirror } from './net/remoteMirror'
 import { GuestRodMirror } from './net/guestRodMirror'
 import { rodSnapshot } from './net/rodSnapshot'
 import { NET_COPY } from './net/netCopy'
+import { SilenceWatchdog } from './net/silenceWatchdog'
+import { leaveVanishLines } from './net/leaveSummary'
 import { encodeIntent, IntentExecutor, parseIntent, type IntentOutcomeEventData, type NetIntent } from './net/intentExecutor'
 import { buildWorldSnapshot, type WorldSnapshot } from './net/worldSnapshot'
 import { WorldMirror } from './net/worldMirror'
 import { BOBBER_OFFSET_GUEST, BOBBER_OFFSET_HOST } from './render/worldScene'
 import { MultiplayerPanel, type NetPairingPorts } from './ui/multiplayerPanel'
+import { DisconnectOverlay } from './ui/disconnectOverlay'
 import { OpponentZone, opponentStatusText } from './ui/opponentZone'
 import { interactionLabel, interactionPromptText, nearestInteraction, parseInteractionSpots } from './world/interactions'
 import { warpHintAt } from './world/warpHint'
@@ -448,6 +451,11 @@ async function main(): Promise<void> {
   let netGuestSentHolding = false
   /** 房主侧收到的客人电平(input {holding} 30Hz 最新样本;边沿推导在第二 CoreLoop 内) */
   let netGuestInputLevel = false
+  // 静默看门狗(票 #77,spec §2.5「快照即心跳:任一侧 3s 静默判死」):房主侧
+  // 看客人上行流(pos/input 30Hz),客人侧看房主下行流(frame 20Hz);装配 =
+  // 会话建立沿(房主 hello 放行/客人 welcome 到达),拆 = netEndSession 单点
+  let netGuestSilence: SilenceWatchdog | null = null
+  let netHostSilence: SilenceWatchdog | null = null
   let netOnSessionOpened: ((transport: NetTransport, role: NetRole) => void) | null = null
 
   const netEndSession = (): void => {
@@ -481,6 +489,8 @@ async function main(): Promise<void> {
     executor.resetGuestSession()
     netWorldMirror.reset()
     netHostGuest = null
+    netGuestSilence = null
+    netHostSilence = null
     netMirror = null
     netGuestRodMirror = null
     netGuestPos = null
@@ -595,7 +605,43 @@ async function main(): Promise<void> {
       hue: loadAppearanceHue(storage),
       onSelect: hue => saveAppearanceHue(storage, hue),
     },
+    // 联机中态对方行状态签(票 #77,spec §3.2「显示对方名与状态」):与对方区
+    // 同源——房主屏 = 客人竿渲染态,客人屏 = 房主镜像首帧后;未进场不缀签
+    peerStatus: () => {
+      if (netHostGuest !== null) return opponentStatusText(netHostGuest.view.phase)
+      if (netMirror !== null && netMirror.mapId !== null) return opponentStatusText(netMirror.view.phase)
+      return null
+    },
+    // 离开房间确认摘要(票 #77,spec §3.2 沿 #62):客人未寄存的随身物品 =
+    // 会话包镜像两分区(离场即散的「将消失」清单;实体兑现归执行器 reset)
+    leaveItems: () =>
+      isGuestSession()
+        ? leaveVanishLines(netWorldMirror.guestPackView.entries(), netWorldMirror.guestPackView.collectibleEntries())
+        : [],
   })
+
+  // 客人断开屏(票 #77,spec §4.3 离场演出四件套):房主断线(含主动结束联机/
+  // 直接关闭/3s 静默判死)盖屏;「返回加入」回加入页(联机面板未联机态,入口
+  // 门禁「仅 idle 可开」在面板 openIdle 内把关)
+  const netDisconnect = new DisconnectOverlay({
+    onBack: () => netPanel.openIdle(),
+  })
+
+  // —— 会话生命周期收口(票 #77,spec §2.5 断线两向)——
+  // 客人离场沿(主动离开/掉线/3s 静默判死统一,不区分):netEndSession 摘角色
+  // + 兑现离场即散(#75 既有缝),房主侧统一 toast「客人已离开」(spec §4.3)。
+  const onGuestGone = (): void => {
+    netEndSession()
+    netPanel.onSessionEnded()
+    toasts.showText(NET_COPY.guestLeft)
+  }
+  // 房主离场沿(结束联机/直接关闭/3s 静默判死统一):客人断开屏四件套,
+  // 不再走「连接已断开」toast(#71 兜底演出退役,#75 遗留③收编进断开屏)。
+  const onHostGone = (): void => {
+    netEndSession()
+    netPanel.onSessionEnded()
+    netDisconnect.show()
+  }
 
   // 顶栏对方区(票 #73,spec §4.1):色相圆点 + 对方显示名 + 会话得分 + 三态
   // 状态短签;单人整元素隐藏,对方跨场景照常显示(写回哨兵:变化才写 DOM)。
@@ -681,6 +727,8 @@ async function main(): Promise<void> {
     // 拒终会话标记(本连接闭包内):reject 送达后客人自拆会先触发房主侧
     // 对端离开沿——那是拒绝的终结,不是「客人已离开」断线演出
     let rejectSent = false
+    // 新连接即收断开屏(上一场断开屏在「返回加入」之外的新会话沿兜底收口)
+    netDisconnect.hide()
     if (role === 'guest') {
       // 加入屏选的外观偏好(设备本地键,spec §3.2「外观偏好除外」)随 hello 上行
       transport.send(netMessage('hello', { v: GAME_VERSION, appearance: { hue: loadAppearanceHue(storage) } }))
@@ -692,6 +740,10 @@ async function main(): Promise<void> {
       let welcomed = false
       transport.onMessage(msg => {
         if (netTransport !== transport) return
+        // 快照即心跳(票 #77,spec §2.5):下行任何消息(frame 20Hz 为主拍)都
+        // 是房主存活证据;welcome 沿装配看门狗(会话建立即受保护,配对期归
+        // 面板 10s 连接超时管辖)
+        netHostSilence?.poke()
         if (msg.type === 'reject') {
           // 拒绝带原因送达客人侧(spec §3.5 定稿文案):自拆抑制对端离开沿
           // (拒绝是会话终点,不再走「连接已断开」断线演出),回加入页可重试
@@ -703,6 +755,8 @@ async function main(): Promise<void> {
         }
         if (msg.type === 'welcome' && !welcomed) {
           welcomed = true
+          // 静默看门狗装配(票 #77):会话建立沿起算,3s 无下行即房主死
+          netHostSilence = new SilenceWatchdog()
           // world 镜像首灌(票 #75,spec §2.2「hello 时全量」):经济面板/HUD/
           // 宝箱外观的下行事实从 welcome 起由快照驱动
           netWorldMirror.push(msg.payload.world)
@@ -740,6 +794,11 @@ async function main(): Promise<void> {
       let hellos = 0
       transport.onMessage(msg => {
         if (netTransport !== transport) return
+        // 快照即心跳(票 #77,spec §2.5):客人上行任何消息(pos/input 30Hz
+        // 为主拍,intent 偶发)都是客人存活证据;装配在 hello 放行沿,计数
+        // 实际从首条 pos(客人进场沿)起——进场门(垂钓/过场/面板中挂起)
+        // 期间客人合法静默,判死门在 ticker 以「首条 pos 已到」为准
+        netGuestSilence?.poke()
         // 位置流(30Hz):暂存最新位置(每帧 update 前覆盖;interact 查询同源)
         if (msg.type === 'pos') {
           netGuestPos = msg.payload
@@ -769,15 +828,22 @@ async function main(): Promise<void> {
           rejectSent = true
           transport.send(netMessage('reject', { reason: decision.reason }))
           // 留出投递窗口再拆线(自拆不算对端离开;客人先自拆触发的离开沿按
-          // rejectSent 静默,不弹「客人已离开」)
+          // rejectSent 静默,不弹「客人已离开」)。拆线即房主侧配对尝试终结
+          // (pc 已关,offer 作废),面板同步回未联机态(票 #77:reject 演出
+          // 双端收口,#72 遗留)
           netRejectTimer = setTimeout(() => {
             netRejectTimer = null
-            if (netTransport === transport) netEndSession()
+            if (netTransport === transport) {
+              netEndSession()
+              netPanel.onSessionEnded()
+            }
           }, NET_REJECT_CLOSE_DELAY_MS)
           return
         }
         // 放行:装配客人竿(热插拔——房主世界不重启不暂停)+ 回 welcome + 起 20Hz frame
         netGuestPos = null
+        // 静默看门狗装配(票 #77):放行沿起算,3s 无客人上行即客人死
+        netGuestSilence = new SilenceWatchdog()
         netHostGuest = new HostGuestRod({
           seed,
           weather: core.weather, // 天气显式对齐房主(spec §2.1:世界只有一份天气)
@@ -817,13 +883,15 @@ async function main(): Promise<void> {
         }, NET_FRAME_INTERVAL_MS)
       })
     }
-    // 对端离开沿(spec §2.5「断线」):两侧回未联机态;房主侧 toast 沿 spec §4.3
-    // 定稿文案「客人已离开」,客人侧断线屏归票 #74,本票以「连接已断开」定稿标题兜底;
-    // 拒终会话(reject 已送出)的离开沿静默——拒绝不是断线演出
+    // 对端离开沿(spec §2.5「断线」):房主侧 = 客人离场沿(角色摘除 + toast
+    // 「客人已离开」,主动离开/掉线不区分,spec §4.3);客人侧 = 断开屏四件套
+    // (spec §4.3 离场演出)。拒终会话(reject 已送出)的离开沿静默——拒绝不是
+    // 断线演出。headless 直接关标签页不产 SCTP 关闭(#72 实测),该沿之外由
+    // 3s 静默看门狗兜底(双保险,ticker 判死走同一对收口)。
     transport.onPeerLeft(() => {
-      netEndSession()
-      netPanel.onSessionEnded()
-      if (!rejectSent) toasts.showText(role === 'host' ? '客人已离开' : '连接已断开')
+      if (rejectSent) return
+      if (role === 'host') onGuestGone()
+      else onHostGone()
     })
   }
   // 大满贯全屏演出(票 #43,spec §5.2):替代既有 toast——画布内横幅 +
@@ -935,6 +1003,15 @@ async function main(): Promise<void> {
 
   app.ticker.add(tk => {
     const dt = Math.min(tk.deltaMS / 1000, 0.05) // 钳制大帧,防止切后台跳变
+
+    // —— 会话生命周期:3s 静默判死(票 #77,spec §2.5「快照即心跳」)——
+    // 房主侧:客人上行流(pos/input 30Hz)停 3s = 客人死,演出与 onPeerLeft
+    // 同一收口(toast「客人已离开」,不区分主动离开/掉线);客人侧:房主下行
+    // 流(frame 20Hz)停 3s = 房主死,断开屏四件套。判死门 = 对端快照流已
+    // 开跑(房主侧首条 pos 已到 / 客人侧 welcome 已到),配对期归面板超时管。
+    // 放在本帧最前:先收口再推进,本帧内其余消费者读到的即散场后状态。
+    if (netHostGuest !== null && netGuestPos !== null && netGuestSilence?.expired()) onGuestGone()
+    if (netMirror !== null && netHostSilence?.expired()) onHostGone()
 
     // 移动方向:斜向归一(票 #34 世界像素坐标;原「x 按宽高比折算」是屏内
     // 归一化坐标的产物,迁移后废除——核心速度为世界像素/秒,合速度恒定)

@@ -301,6 +301,124 @@ describe('连接建立沿:面板收起 + 双端 toast(票 #71 最小验证面)',
 })
 
 
+describe('联机中态:对方行状态短签(票 #77,spec §3.2「显示对方名与状态」)', () => {
+  function makePanelWithPeerStatus(peerStatus: () => string | null) {
+    const notify = vi.fn()
+    const core = new CoreLoop(new Rng(1))
+    vi.stubGlobal('window', { innerWidth: 800, innerHeight: 360 })
+    const panel = new MultiplayerPanel({
+      core,
+      isSecure: true,
+      notify,
+      ports: stubPorts(),
+      qr: stubQr(),
+      peerStatus,
+    })
+    return { panel, core }
+  }
+
+  it('每帧 update 把对方竿相状态签缀到对方行(空闲)', () => {
+    const { panel, core } = makePanelWithPeerStatus(() => '空闲')
+    panel.onSessionOpened('host')
+    panel.update(core)
+    expect(el('net-peer-line').textContent).toBe('已连接 · 对方:客人 · 空闲')
+  })
+
+  it('状态随供给翻签(上钩!),供给 null 时维持基础行不缀签', () => {
+    let status: string | null = '垂钓中'
+    const { panel, core } = makePanelWithPeerStatus(() => status)
+    panel.onSessionOpened('guest')
+    panel.update(core)
+    expect(el('net-peer-line').textContent).toBe('已连接 · 对方:房主 · 垂钓中')
+    status = '上钩!'
+    panel.update(core)
+    expect(el('net-peer-line').textContent).toBe('已连接 · 对方:房主 · 上钩!')
+    status = null
+    panel.update(core)
+    expect(el('net-peer-line').textContent).toBe('已连接 · 对方:房主')
+  })
+
+  it('未供给 peerStatus(可选依赖):对方行保持连接建立沿的基础文案', () => {
+    const { panel, core } = makePanel()
+    panel.onSessionOpened('host')
+    panel.update(core)
+    expect(el('net-peer-line').textContent).toBe('已连接 · 对方:客人')
+  })
+})
+
+describe('客人「离开房间」一次确认摘要(票 #77,spec §3.2 沿 #62:列出将消失的物品)', () => {
+  /** 直入联机中态(客人)+ 离场摘要供给:连接建立沿语义与线上同一缝 */
+  function makeJoinedGuest(items: () => readonly string[] = () => []) {
+    const ports = stubPorts()
+    const core = new CoreLoop(new Rng(1))
+    vi.stubGlobal('window', { innerWidth: 800, innerHeight: 360 })
+    const panel = new MultiplayerPanel({
+      core,
+      isSecure: true,
+      notify: vi.fn(),
+      ports,
+      qr: stubQr(),
+      leaveItems: items,
+    })
+    panel.onSessionOpened('guest')
+    return { panel, ports }
+  }
+
+  it('客人点「离开房间」:先出确认摘要(引导行 + 物品 + 保留说明),不拆会话', () => {
+    const { ports } = makeJoinedGuest(() => ['铅坠鲶·银星 ×2', '河蚌珍珠 ×3'])
+    el('net-end').click()
+    expect(el('net-leave-box').hidden).toBe(false)
+    expect(el('net-leave-lead').textContent).toBe(NET_COPY.leaveVanishLead)
+    expect(el('net-leave-lines').textContent).toBe('铅坠鲶·银星 ×2、河蚌珍珠 ×3')
+    expect(el('net-leave-hint').textContent).toBe(NET_COPY.leaveVanishHint)
+    expect(el('net-leave-yes').textContent).toBe(NET_COPY.leaveConfirm)
+    expect(el('net-leave-cancel').textContent).toBe(NET_COPY.leaveCancel)
+    expect(ports.endSession).not.toHaveBeenCalled()
+  })
+
+  it('空包:摘要以「无」占位(没有将消失的物品也照走确认)', () => {
+    makeJoinedGuest(() => [])
+    el('net-end').click()
+    expect(el('net-leave-lines').textContent).toBe(NET_COPY.leaveVanishNone)
+  })
+
+  it('确认「离开」:拆会话(端口 endSession 恰一次)且回未联机态', () => {
+    const { ports } = makeJoinedGuest(() => ['小白条 ×1'])
+    el('net-end').click()
+    el('net-leave-yes').click()
+    expect(ports.endSession).toHaveBeenCalledTimes(1)
+    expect(el('net-idle-view').hidden).toBe(false)
+    expect(el('net-leave-box').hidden).toBe(true)
+  })
+
+  it('「取消」:收摘要回联机中态,会话不动', () => {
+    const { ports } = makeJoinedGuest(() => ['小白条 ×1'])
+    el('net-end').click()
+    el('net-leave-cancel').click()
+    expect(el('net-leave-box').hidden).toBe(true)
+    expect(el('net-connected-view').hidden).toBe(false)
+    expect(ports.endSession).not.toHaveBeenCalled()
+  })
+
+  it('会话散场沿(onSessionEnded):确认摘要一并收起', () => {
+    const { panel } = makeJoinedGuest(() => [])
+    el('net-end').click()
+    panel.onSessionEnded()
+    expect(el('net-leave-box').hidden).toBe(true)
+    expect(el('net-idle-view').hidden).toBe(false)
+  })
+
+  it('房主「结束联机」:立即拆会话,无确认摘要', () => {
+    const ports = stubPorts()
+    const { panel } = makePanel(ports)
+    panel.onSessionOpened('host')
+    el('net-end').click()
+    expect(ports.endSession).toHaveBeenCalledTimes(1)
+    expect(el('net-leave-box').hidden).toBe(true)
+    expect(el('net-idle-view').hidden).toBe(false)
+  })
+})
+
 describe('QR 主流程 · 房主两态(spec §3.3:等待客人加入 → 扫描客人的码)', () => {
   it('创建房间 → offer 大码渲染(show-offer),状态行「请客人扫描此码」,配对码视图收起', async () => {
     const ports = stubPorts()

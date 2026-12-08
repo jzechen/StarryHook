@@ -66,6 +66,27 @@ describe('QR 主流程状态行(spec §3.3 定稿,票 #76)', () => {
   })
 })
 
+describe('会话生命周期文案(票 #77,spec §4.3 离场演出 + §3.2 联机中态定稿)', () => {
+  it('房主侧 toast:客人离开(主动或掉线,不区分)统一「客人已离开」(§4.3 原文)', () => {
+    expect(NET_COPY.guestLeft).toBe('客人已离开')
+  })
+
+  it('客人断开屏四件套:标题 + 副句 + 提示行 + 主按钮(§4.3 定稿,照抄不重定)', () => {
+    expect(NET_COPY.disconnectTitle).toBe('连接已断开')
+    expect(NET_COPY.disconnectSub).toBe('与房主的连接已断开,本次联机结束')
+    expect(NET_COPY.disconnectHint).toBe('未寄存的渔获已散失,寄存储物箱才可保留')
+    expect(NET_COPY.disconnectBack).toBe('返回加入')
+  })
+
+  it('客人主动离开确认摘要(§3.2 定稿沿 #62:列出将消失的物品)', () => {
+    expect(NET_COPY.leaveVanishLead).toBe('未寄存的物品将随离场消失:')
+    expect(NET_COPY.leaveVanishNone).toBe('无')
+    expect(NET_COPY.leaveVanishHint).toBe('寄存进储物箱的物品会保留')
+    expect(NET_COPY.leaveCancel).toBe('取消')
+    expect(NET_COPY.leaveConfirm).toBe('离开')
+  })
+})
+
 describe('联机入口策略(沿 panelExclusion 面板族先例:仅 idle 可开)', () => {
   it('仅待机可开;蓄力/等待/咬钩/小游戏/结算一律禁用', () => {
     expect(multiplayerPanelAllowed('idle')).toBe(true)
