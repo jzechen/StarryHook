@@ -35,7 +35,12 @@ class StubElement {
   click(): void {
     for (const cb of this.listeners.get('click') ?? []) cb()
   }
+  /** 大码画布顶沿(大码尺寸钳制的实测入参;测试按需改写) */
+  getBoundingClientRect = (): { top: number } => ({ top: stubRectTop })
 }
+
+/** 桩元素的 getBoundingClientRect().top(大码钳制测试注入) */
+let stubRectTop = 0
 
 let byId: Map<string, StubElement>
 
@@ -662,6 +667,18 @@ describe('QR 态超时与重渲染(spec §3.5 超时 8–10s 取上限 10s;窗�
     vi.stubGlobal('window', { innerWidth: 400, innerHeight: 700 })
     panel.update(core)
     expect(qr.renderer.mock.calls.length).toBeGreaterThan(firstCalls)
+  })
+
+  it('大码边长按实测顶沿钳制(收尾实测:横屏壳 363 高、顶沿 64 → 203,不再按 235 越界裁切)', async () => {
+    const ports = stubPorts()
+    const { panel, core, qr } = makePanel(ports)
+    vi.stubGlobal('window', { innerWidth: 914, innerHeight: 363 })
+    stubRectTop = 64
+    el('net-entry').click()
+    el('net-create').click()
+    panel.update(core)
+    await vi.waitFor(() => expect(qr.renderer).toHaveBeenCalled())
+    expect(qr.renderer.mock.calls[0]?.[2]).toBe(203)
   })
 
   it('渲染器失败(超容量等):自动落配对码回退,不留在空 QR 态', async () => {

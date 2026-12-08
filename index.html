@@ -295,6 +295,14 @@
          展示大码时面板让位(宽度随内容收缩,:has 不支持时回落 304px 裁切,
          现役 WebView 基线 Chrome 105+ 均支持) */
       #net-panel:has(#net-qr-view:not([hidden])) { width: auto; max-width: calc(100vw - 48px); }
+      /* 大码海报壳(收尾实测修正,票 #76):host-show/guest-answer 两展示态下,
+         面板头顶让位 60px 收紧为 8px、面板头(联机标题 + 关闭钮)让位——关闭
+         由动作行「返回」承接;给大码让出视口高度(横屏壳 363px 实测:旧口径
+         码底越界 70px 不可扫)。:has 同上,现役 WebView 基线支持 */
+      #net-panel:has(#net-qr-host-show:not([hidden])),
+      #net-panel:has(#net-qr-guest-answer:not([hidden])) { top: 8px; }
+      #net-panel:has(#net-qr-host-show:not([hidden])) .panel-head,
+      #net-panel:has(#net-qr-guest-answer:not([hidden])) .panel-head { display: none; }
       .net-qr-title { margin-top: 8px; }
       .net-qr-canvas {
         display: block; margin: 10px auto 0; background: #fff;

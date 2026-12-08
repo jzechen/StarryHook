@@ -13,12 +13,15 @@ import qrcode from 'qrcode-generator'
 
 /** quiet zone 白边(模块数):QR 规范标准值 4,屏扫可读性的硬前提 */
 export const QR_QUIET_MODULES = 4
-/** 显示边长下限(px):极小视口仍可扫 */
-const QR_MIN_SIDE_PX = 160
 /** 显示边长上限(px):桌面大屏不放大到离谱 */
 const QR_MAX_SIDE_PX = 640
-/** 横屏壳高度预留(px):顶栏 + 标题 + 状态行 + 面板边厚与内边距的实测口径 */
-const QR_HEIGHT_RESERVE_PX = 128
+/**
+ * 画布底部预留(px):状态行(8 边距 + 18 行高)+ 动作行(~38)+ 面板底边厚
+ * 与内边距(16 + 12)的实测口径 + 4 取整余量。顶沿(面板头 + 标题等上方
+ * chrome)不做静态预留——由调用方实测画布 getBoundingClientRect().top 传入,
+ * 固定预留口径在壳内实测会把顶沿低估 ~70px,大码被视口底沿裁掉(收尾实测回归)。
+ */
+const QR_FOOTER_RESERVE_PX = 96
 
 /** 二维码模块矩阵(编码产物;渲染与解码测试共用) */
 export interface QrMatrix {
@@ -86,13 +89,15 @@ export function qrPixels(text: string, cell: number): QrPixels | null {
  * 二维码显示边长策略(≥屏宽 70%,quiet zone 由渲染层叠加):
  * - 竖屏(web):70% 屏宽可整块放下,取宽度口径;
  * - 横屏壳(Android 锁定 landscape):70% 屏宽的方块物理放不下(> 屏高),
- *   绑定约束转为可用高度,吃满为止——验收锚 = 可扫,规格注记见票面报告;
- * - 上下限钳制:小视口保底可扫,大屏不放大到离谱。
+ *   绑定约束转为可用高度(视口高 − 画布顶沿实测 − 底部预留),吃满为止——
+ *   验收锚 = 可扫,规格注记见票面报告;
+ * - 贴合优先于裁切:可用高不足时不保下限(撑爆视口的码整码不可扫,裁切比
+ *   缩小更不可扫);上限只钳桌面大屏。
  */
-export function qrDisplaySizePx(viewportW: number, viewportH: number): number {
+export function qrDisplaySizePx(viewportW: number, viewportH: number, canvasTopPx: number): number {
   const byWidth = viewportW * 0.7
-  const byHeight = viewportH - QR_HEIGHT_RESERVE_PX
-  return Math.min(QR_MAX_SIDE_PX, Math.max(QR_MIN_SIDE_PX, Math.round(Math.min(byWidth, byHeight))))
+  const byHeight = viewportH - canvasTopPx - QR_FOOTER_RESERVE_PX
+  return Math.round(Math.min(QR_MAX_SIDE_PX, byWidth, byHeight))
 }
 
 /** 画布渲染(浏览器侧):失败(超容量等)返回 false,画布保持空白,调用方落回文本路径 */

@@ -616,14 +616,17 @@ export class MultiplayerPanel {
     }
   }
 
-  /** 大码渲染(失败 = 超容量等):自动落配对码回退,不留在空 QR 态 */
+  /** 大码渲染(失败 = 超容量等):自动落配对码回退,不留在空 QR 态。
+   *  边长 = 显示策略按实测顶沿钳制(顶沿由上方 chrome 决定,面板顶锚定下与
+   *  画布自身尺寸无关;renderViews 已先行使画布可见,rect 可量) */
   private renderQrCanvas(canvas: HTMLCanvasElement): void {
     const text = this.myCodeEl.value
     if (text === '') return
     const w = window.innerWidth
     const h = window.innerHeight
     this.lastQrViewport = { w, h }
-    const ok = this.deps.qr.renderer(canvas, text, qrDisplaySizePx(w, h))
+    const top = canvas.getBoundingClientRect().top
+    const ok = this.deps.qr.renderer(canvas, text, qrDisplaySizePx(w, h, top))
     if (!ok) this.useCodeMode()
   }
 
