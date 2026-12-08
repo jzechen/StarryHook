@@ -310,10 +310,12 @@ async function main(): Promise<void> {
   let netGuestActive = false
   /** 客人已受欢迎但未进场(垂钓/过场/面板中等待 idle 就绪,同「仅 idle」门纪律) */
   let netPendingGuestEnter = false
-  /** 客人动作键电平(ticker 聚合信号;30Hz 上行 + 变化沿即发共读) */
-  let netGuestHolding = false
+  /** 客人侧本地动作键电平(ticker 聚合,上行源;房主侧惰性不消费) */
+  let guestHoldingLevel = false
   /** 最近一次已上行电平(变化沿比对基准) */
   let netGuestSentHolding = false
+  /** 房主侧收到的客人电平(input {holding} 30Hz 最新样本;边沿推导在第二 CoreLoop 内) */
+  let netGuestInputLevel = false
   let netOnSessionOpened: ((transport: NetTransport, role: NetRole) => void) | null = null
 
   const netEndSession = (): void => {
@@ -346,8 +348,9 @@ async function main(): Promise<void> {
     netMirror = null
     netGuestRodMirror = null
     netGuestPos = null
-    netGuestHolding = false
+    guestHoldingLevel = false
     netGuestSentHolding = false
+    netGuestInputLevel = false
     prevGuestPhase = 'idle'
     netTransport?.close()
     netTransport = null
@@ -521,6 +524,12 @@ async function main(): Promise<void> {
         if (msg.type === 'pos') {
           netGuestPos = msg.payload
           netHostGuest?.applyPosition(msg.payload)
+          return
+        }
+        // 动作键电平流(30Hz,票 #74 spec §2.2):暂存最新电平,每帧喂第二
+        // CoreLoop——按下/松开边沿由核心内部按电平自行推导(同本地键鼠路径)
+        if (msg.type === 'input') {
+          netGuestInputLevel = msg.payload.holding
           return
         }
         if (msg.type !== 'hello') return
@@ -729,7 +738,7 @@ async function main(): Promise<void> {
     // 单源在本地(与桌面端同款 holding 信号);变化沿即发——33ms 采样会吞掉
     // <33ms 的短按(小游戏「连点」),按下/松开两沿即发保证到达,电平语义不变
     // (房主侧按电平推导边沿);30Hz 心跳在 netInputTimer
-    netGuestHolding = holding
+    guestHoldingLevel = holding
     if (netGuestActive && netTransport !== null && holding !== netGuestSentHolding) {
       netGuestSentHolding = holding
       netTransport.send(netMessage('input', { holding }))
@@ -775,7 +784,7 @@ async function main(): Promise<void> {
     // applyPosition;每帧覆盖 + 零移动 update,热插拔不暂停世界)
     if (netHostGuest) {
       netHostGuest.setRodParams(core.rodParams)
-      netHostGuest.update(dt, netGuestHolding)
+      netHostGuest.update(dt, netGuestInputLevel)
       // 客人竿捕获沿(票 #74,spec §2.3 捕获分流:结算在房主)——图鉴共享登记
       // (世界进度;大满贯/新收录演出双方同看的房主侧半边),渔获入客人会话包
       // (离场即散,#75 消费),金币无入账(现行经济捕获不入账,#39),客人捕获
@@ -884,7 +893,7 @@ async function main(): Promise<void> {
         // 变化沿即发(见上),房主侧按电平自行推导按下/松开边沿(同本地键鼠路径)
         netInputTimer = setInterval(() => {
           if (netTransport === null || !netGuestActive) return
-          netTransport.send(netMessage('input', { holding: netGuestHolding }))
+          netTransport.send(netMessage('input', { holding: guestHoldingLevel }))
         }, NET_INPUT_INTERVAL_MS)
       }
     }
