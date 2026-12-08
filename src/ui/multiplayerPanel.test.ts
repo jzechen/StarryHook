@@ -236,20 +236,6 @@ describe('连接建立沿:面板收起 + 双端 toast(票 #71 最小验证面)',
     expect(el('net-end').textContent).toBe('离开房间')
   })
 
-  it('回显面 echo:追加显示且封顶 4 行(最小可弃验证面,非最终 UI)', () => {
-    const { panel } = makePanel()
-    panel.onSessionOpened('host')
-    panel.echo('→ hello')
-    panel.echo('← hello')
-    panel.echo('→ welcome')
-    panel.echo('→ frame ×1')
-    const echo = el('net-echo')
-    expect(echo.textContent).toContain('→ frame ×1')
-    panel.echo('← frame ×1')
-    expect(echo.textContent.split('\n')).toHaveLength(4)
-    expect(echo.textContent).not.toContain('→ hello')
-  })
-
   it('对端离开沿:回未联机态(状态复位可用)', () => {
     const { panel } = makePanel()
     panel.onSessionOpened('host')

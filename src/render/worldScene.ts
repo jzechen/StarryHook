@@ -97,17 +97,17 @@ export interface InteractionPromptState {
 export type ChestOpenLookup = (chestId: string) => boolean
 
 /**
- * 远端客人渲染入参(票 #72,spec §2.4「双端同图互渲染、跨图不渲染」):
- * 房主屏渲染客人角色的供给——客人竿渲染态(房主侧第二 CoreLoop,CoreView
- * 同缝,票 #70)+ 外观色相(hello 载荷)。跨图裁决在导演层(自身 mapId 比对),
+ * 远端玩家渲染入参(票 #72,spec §2.4「双端同图互渲染、跨图不渲染」;
+ * 票 #73 双端共用:房主屏渲染客人 / 客人屏渲染房主)——对方角色渲染态
+ * (CoreView 同缝,票 #70)+ 外观色相。跨图裁决在导演层(自身 mapId 比对),
  * 本层收到即渲染:同图才传、跨图传 null。
  */
 export interface RemoteGuestRender {
-  /** 客人最新位置流所属场景(导演裁决用;本层只读 px/py/facing) */
+  /** 对方最新位置流所属场景(导演裁决用;本层只读 px/py/facing) */
   mapId: MapId
-  /** 外观色相(0..359;hueTint 上色,变化才重设 tint) */
-  hue: number
-  /** 客人竿渲染态(网络位置已覆盖后的本帧值) */
+  /** 外观色相(0..359;hueTint 上色,变化才重设 tint);null = 无外观(房主,原色不 tint) */
+  hue: number | null
+  /** 对方渲染态(房主屏 = 客人竿网络位置覆盖后的本帧值;客人屏 = RemoteMirror 插值视图) */
   view: CoreView
 }
 
@@ -158,8 +158,8 @@ export class WorldScene {
   private guestPlayer = new Container()
   private guestShadow = new Graphics()
   private guestSprite: Sprite
-  /** 最近一次应用的客人外观色相(变化才重设 tint) */
-  private guestHue: number | null = null
+  /** 最近一次应用的对方外观色相(变化才重设 tint;null = 原色) */
+  private guestHue: number | null | undefined = undefined
   /** 客人行走相位(按网络位置位移推进,与本人同源 characterMotion) */
   private guestWalkPhase = 0
   private guestPrevX = -1
@@ -590,7 +590,8 @@ export class WorldScene {
       const gv = remote.view
       if (remote.hue !== this.guestHue) {
         this.guestHue = remote.hue
-        this.guestSprite.tint = hueTint(remote.hue)
+        // null = 无外观(房主):不 tint(原色 0xffffff);hue 变化才重设
+        this.guestSprite.tint = remote.hue === null ? 0xffffff : hueTint(remote.hue)
       }
       let guestMoved = 0
       if (this.guestPrevX >= 0) guestMoved = Math.hypot(gv.px - this.guestPrevX, gv.py - this.guestPrevY)

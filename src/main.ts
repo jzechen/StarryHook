@@ -28,8 +28,10 @@ import { netMessage, GAME_VERSION, type NetRole, type PosPayload, type WorldSnap
 import { helloGate } from './net/helloGate'
 import { APPEARANCE_HUES, loadAppearanceHue, saveAppearanceHue } from './net/guestAppearance'
 import { HostGuestRod } from './net/hostGuest'
+import { RemoteMirror } from './net/remoteMirror'
 import { NET_COPY } from './net/netCopy'
 import { MultiplayerPanel, type NetPairingPorts } from './ui/multiplayerPanel'
+import { OpponentZone, opponentStatusText } from './ui/opponentZone'
 import { interactionLabel, interactionPromptText, nearestInteraction, parseInteractionSpots } from './world/interactions'
 import { warpHintAt } from './world/warpHint'
 import { waterDistancePx } from './world/waterDistance'
@@ -263,11 +265,12 @@ async function main(): Promise<void> {
   // (等 gathering complete,1s 超时;spec §3.1 硬约束)。NetTransport 只包裹
   // 已建立的 DataChannel,不泄漏任何 WebRTC 概念;消息 = {v,type,seq,payload}
   // JSON 判别联合(src/net/protocol)。
-  // 本票(#72)接线:加入屏选外观(设备本地键)→ hello(版本/已有客人校验,
+  // 本票(#72/#73)接线:加入屏选外观(设备本地键)→ hello(版本/已有客人校验,
   // 拒绝带原因)→ welcome → 客人本地移动 30Hz pos 上行(warp 本地权威);
   // 房主侧装配客人竿(第二 CoreLoop,网络位置覆盖 + interact 绑最新位置)并
-  // 起真实 20Hz frame 下行(下行消费 = RemoteMirror/HUD 对方区,归票 #73)。
-  // 意图执行器与 world「变更即发」归票 #74/#75;断线屏与 3s 判死归票 #77。
+  // 起 20Hz frame 下行;客人侧消费 frame(票 #73):RemoteMirror 双快照插值
+  // (~100ms,spec §2.6)渲染房主角色 + 顶栏对方区。意图执行器与 world
+  // 「变更即发」归票 #74/#75;断线屏与 3s 判死归票 #77。
   const ICE_GATHER_TIMEOUT_MS = 1_000
   // 下行 frame 节拍(spec §2.6 数字基线:20Hz)
   const NET_FRAME_INTERVAL_MS = 50
@@ -283,6 +286,8 @@ async function main(): Promise<void> {
   let netRejectTimer: ReturnType<typeof setTimeout> | null = null
   // 房主侧客人竿(热插拔:hello 放行时装配,断开/重开时摘除,房主世界不停)
   let netHostGuest: HostGuestRod | null = null
+  /** 客人侧房主快照镜像(票 #73:双快照插值 ~100ms,会话级装配/摘除) */
+  let netMirror: RemoteMirror | null = null
   /** 客人最新位置流(30Hz;interact 查询与跨图渲染判定的组合根读数) */
   let netGuestPos: PosPayload | null = null
   /** 客人会话进行中(客人侧:已进场,移动本地权威 + 零落盘) */
@@ -311,6 +316,7 @@ async function main(): Promise<void> {
       netPendingGuestEnter = false
     }
     netHostGuest = null
+    netMirror = null
     netGuestPos = null
     netTransport?.close()
     netTransport = null
@@ -412,12 +418,22 @@ async function main(): Promise<void> {
     },
   })
 
+  // 顶栏对方区(票 #73,spec §4.1):色相圆点 + 对方显示名 + 会话得分 + 三态
+  // 状态短签;单人整元素隐藏,对方跨场景照常显示(写回哨兵:变化才写 DOM)。
+  // 显隐供给 = 会话事实(哪侧的对方对象在场),不用连接事实:房主侧客人竿
+  // 装配即对方在场,客人侧首帧到达即对方在场——配对中/拒绝路径不闪空签。
+  // 对方显示名口径(GLOSSARY):房主屏显「客人」、客人屏显「房主」,不读存档名。
+  // 会话得分本票恒 0,垂钓票联动:房主屏读 frame 同源(客人竿得分,现恒 0),
+  // 客人屏的房主得分无下行字段,恒 0。
+  const GUEST_VIEW_OPPONENT_SCORE = 0
+  const opponentZone = new OpponentZone()
+
   // 连接建立沿的会话装配(票 #72,spec §2.4 加入流程):
   // 客人发 hello(选席外观 + 游戏版本)→ 房主校验(版本不符/已有客人 → reject
   // 带原因,短延后拆线)→ welcome(内嵌首个 world)→ 客人等 idle 就绪进场
   // (出生点 = 村舍出生点)→ 30Hz pos 上行。房主侧放行即装配客人竿(第二
-  // CoreLoop)+ 起真实 20Hz frame(下行消费归 #73)。面板回显面只剩会话事件
-  // (hello/welcome/reject),HUD 对方区(票 #73)接管后整体可弃。
+  // CoreLoop)+ 起 20Hz frame 下行(客人侧消费 = RemoteMirror + 对方区,票 #73);
+  // #71 回显面已随本票退役(会话态上屏归顶栏对方区,spec §4.1)。
   netOnSessionOpened = (transport, role) => {
     // 拒终会话标记(本连接闭包内):reject 送达后客人自拆会先触发房主侧
     // 对端离开沿——那是拒绝的终结,不是「客人已离开」断线演出
@@ -425,7 +441,8 @@ async function main(): Promise<void> {
     if (role === 'guest') {
       // 加入屏选的外观偏好(设备本地键,spec §3.2「外观偏好除外」)随 hello 上行
       transport.send(netMessage('hello', { v: GAME_VERSION, appearance: { hue: loadAppearanceHue(storage) } }))
-      netPanel.echo('→ hello')
+      // 房主快照镜像(票 #73,spec §2.6):20Hz frame 入缓冲,渲染时刻 = 时钟 − 100ms
+      netMirror = new RemoteMirror()
       let welcomed = false
       transport.onMessage(msg => {
         if (netTransport !== transport) return
@@ -443,9 +460,10 @@ async function main(): Promise<void> {
           // 会话建立沿(spec §3.3):面板收起 + toast「客人已加入」;进场门:
           // 垂钓/过场/面板中先挂起(同「仅 idle」门纪律),ticker 就绪沿进场
           netPanel.onSessionOpened('guest')
-          netPanel.echo('← welcome')
           netPendingGuestEnter = true
+          return
         }
+        if (msg.type === 'frame') netMirror?.push(msg.payload)
       })
     } else {
       let hellos = 0
@@ -462,11 +480,8 @@ async function main(): Promise<void> {
         // 由校验门以会话态裁决(第二个客人连接 → reject room-full)
         if (hellos > 0) return
         hellos++
-        // 会话建立沿(spec §3.3)在放行分支;先 echo 再建会话态(建立沿会清空回显面)
-        netPanel.echo('← hello')
         const decision = helloGate(msg.payload, { gameVersion: GAME_VERSION, guestJoined: netHostGuest !== null })
         if (decision.action === 'reject') {
-          netPanel.echo('→ reject')
           rejectSent = true
           transport.send(netMessage('reject', { reason: decision.reason }))
           // 留出投递窗口再拆线(自拆不算对端离开;客人先自拆触发的离开沿按
@@ -494,13 +509,18 @@ async function main(): Promise<void> {
         transport.send(netMessage('welcome', { world: netWorldSnapshot() }))
         // 会话建立沿(spec §3.3):面板收起 + 双端 toast「客人已加入」
         netPanel.onSessionOpened('host')
-        netPanel.echo('→ welcome')
         netFrameTimer = setInterval(() => {
           if (netTransport !== transport) return
+          // 下行快照构造(票 #73,验收「客人位置不出现在下行帧」的构造侧验证):
+          // host 段唯一来源 = 房主本机权威态(core + 本图 mapId),guest 段唯一
+          // 来源 = 客人竿渲染态(房主侧第二 CoreLoop 视图,竿锚点语义)——客人
+          // 上报的 pos 流(netGuestPos)从不进下行帧,本地权威无回显无和解
+          // (spec §2.2);消费侧同验证见 RemoteMirror(只读 host 段)。
           const view = netHostGuest?.view
           transport.send(
             netMessage('frame', {
               host: { mapId: director.mapId, x: core.px, y: core.py, facing: core.facing },
+              hostPhase: core.phase,
               guest: view ? { x: view.px, y: view.py, facing: view.facing } : null,
               guestScore: netHostGuest?.score ?? 0,
             }),
@@ -755,16 +775,35 @@ async function main(): Promise<void> {
     // 世界推进(票 #35):过场状态机、出口检测、换图落位、存档门禁、场景渲染
     // (交互浮签随场景渲染一并供给,放最后——过场完成/换图在本帧内生效;
     // 入图场景名横幅由导演在淡入完成沿起演,组合根不经手)
-    // 远端客人渲染(票 #72):同图才渲染,跨图裁决在导演(场景层只认同图供给)
-    director.update(
-      tk.lastTime / 1000,
-      dt,
-      promptState,
-      warpHint,
-      fishingChest.active,
+    // 远端对方渲染(票 #72/#73 双端同缝):房主屏 = 客人竿渲染态;客人屏 =
+    // RemoteMirror 插值视图(无外观 = 原色不 tint)。同图才渲染,跨图裁决在导演
+    const remoteRender =
       netHostGuest && netHostGuest.mapId !== null
         ? { mapId: netHostGuest.mapId, hue: netHostGuest.hue, view: netHostGuest.view }
-        : null,
+        : netMirror && netMirror.mapId !== null
+          ? { mapId: netMirror.mapId, hue: null, view: netMirror.view }
+          : null
+    director.update(tk.lastTime / 1000, dt, promptState, warpHint, fishingChest.active, remoteRender)
+    // 顶栏对方区(票 #73):联机中随对方竿相翻签;单人整元素隐藏。
+    // 对方跨场景时世界不渲染(导演裁决),对方区照常显示(frame 跨图照发)。
+    // 两侧供给按「对方对象在场」分流:客人竿(房主屏)/ 房主镜像首帧后(客人屏)——
+    // 两对象按装配线互斥,同帧至多一侧在场
+    opponentZone.update(
+      netHostGuest !== null
+        ? {
+            hue: netHostGuest.hue,
+            name: '客人',
+            score: netHostGuest.score,
+            status: opponentStatusText(netHostGuest.view.phase),
+          }
+        : netMirror && netMirror.mapId !== null
+          ? {
+              hue: null,
+              name: '房主',
+              score: GUEST_VIEW_OPPONENT_SCORE,
+              status: opponentStatusText(netMirror.view.phase),
+            }
+          : null,
     )
     // 场景配乐(票 #54):入图沿(本帧 director.update 内)切轨后,交叉淡入淡出
     // 的双轨供给每帧透传给播放器(outgoing = 淡出旧轨,incoming = 当前轨);
