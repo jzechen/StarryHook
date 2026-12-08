@@ -30,12 +30,12 @@ describe('连接超时文案(spec §3.5 定稿单源,8–10s 超时统一一条)
 })
 
 describe('五条错误文案全量对齐 spec §3.5(票 #76:超时/不安全上下文/版本不符/房间已满/相机不可用)', () => {
-  it('版本不符 reject:照抄 spec(消费归 #72 hello 校验,文案先落单源)', () => {
-    expect(NET_COPY.versionMismatch).toBe('游戏版本不同,请双方更新到相同版本')
+  it('版本不符 reject:照抄 spec(键名 rejectVersion 归 #72,消费 = main.ts reject 沿)', () => {
+    expect(NET_COPY.rejectVersion).toBe('游戏版本不同,请双方更新到相同版本')
   })
 
-  it('已有客人 reject:照抄 spec(消费归 #72 hello 校验,文案先落单源)', () => {
-    expect(NET_COPY.roomFull).toBe('房间已有客人(仅支持双人)')
+  it('已有客人 reject:照抄 spec(键名 rejectRoomFull 归 #72)', () => {
+    expect(NET_COPY.rejectRoomFull).toBe('房间已有客人(仅支持双人)')
   })
 
   it('相机不可用:照抄 spec,扫码失败自动落到配对码回退', () => {

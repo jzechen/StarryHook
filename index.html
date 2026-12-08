@@ -263,6 +263,16 @@
         border-image-slice: 8 fill; border-radius: var(--ui-radius-row);
       }
       #net-connect-row { display: flex; align-items: center; gap: 8px; }
+      /* 外观选席(票 #72,spec §1.1):色相变体色板——色块即预览(swatch-hue 由
+         面板写入),选中态沿焦点环同款强调;客人偏好存设备本地键(guestAppearance) */
+      #net-appearance { margin-top: 10px; display: flex; align-items: center; gap: 10px; }
+      #net-appearance-swatches { display: flex; gap: 7px; }
+      #net-appearance button {
+        width: 18px; height: 18px; padding: 0; cursor: pointer;
+        border-radius: 50%; border: 2px solid var(--ui-border);
+        background: hsl(var(--swatch-hue) 65% 55%);
+      }
+      #net-appearance button.is-selected { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
       /* 面板内动作钮沿行内小钮族(#48 米钮深字):.pill 的画布面字色(暖米白)
          在米纸面板内里上不可读,故复制/连接/返回/结束联机换米钮 + 深字,
          悬停换 pressed 源(与 .shop-item .shop-buy 同族) */
@@ -491,6 +501,12 @@
             <button id="net-join" type="button" class="mode-item"><span class="mode-name">加入房间</span><span class="mode-hint">我是客人</span></button>
           </div>
           <div id="net-wifi-hint">需与对方连接同一 Wi-Fi</div>
+          <!-- 外观选席(票 #72,spec §1.1/§2.4):加入屏本地先选外观(色相变体),
+               设备本地键记偏好;色板钮由 MultiplayerPanel 按 APPEARANCE_HUES 生成 -->
+          <div id="net-appearance">
+            <span class="shop-section-title">外观</span>
+            <div id="net-appearance-swatches"></div>
+          </div>
         </div>
         <div id="net-pairing-view" hidden>
           <div id="net-qr-view" hidden>

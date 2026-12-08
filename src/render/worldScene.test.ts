@@ -2,10 +2,12 @@ import { Application, Container, Graphics, Sprite, Texture } from 'pixi.js'
 import { describe, expect, it, vi } from 'vitest'
 import { FISH } from '../core/fishCatalog'
 import type { CoreLoop } from '../core/coreLoop'
+import type { CoreView } from '../core/coreView'
 import type { LoopPhase } from '../core/types'
 import { WORLD_MAPS } from '../world/maps'
 import { village } from '../world/village'
-import { WorldScene } from './worldScene'
+import { WorldScene, type RemoteGuestRender } from './worldScene'
+import { hueTint } from './hueTint'
 import type { SceneTextures } from './textures'
 
 /**
@@ -678,5 +680,78 @@ describe('钓上宝箱图标接线(票 #56:等待/咬钩挂浮标旁,小游戏�
     expect(findLabeled(ui(), 'mg-chest').visible).toBe(false)
     scene.update(fakeCore('waiting'), 0, 0.016, null, null, true)
     expect(findLabeled(ui(), 'mg-chest').visible).toBe(false)
+  })
+})
+
+describe('客人角色渲染(票 #72,spec §2.4:房主屏渲染客人角色,外观色相区分)', () => {
+  const hue = 200
+
+  it('有远端客人:客人容器可见、位置随网络位置、贴图随朝向行、色相 tint 生效', () => {
+    const textures = fakeTextures()
+    const { app, world } = fakeApp()
+    const scene = new WorldScene(app, textures, village)
+    scene.update(fakeCore('idle'), 0.1, 0.016, null, null, false, {
+      mapId: 'village',
+      hue,
+      view: { px: 300.4, py: 208.6, facing: 'left' } as unknown as CoreView,
+    })
+    const guest = findLabeled(world(), 'guest-player')
+    expect(guest.visible).toBe(true)
+    expect(guest.x).toBe(300)
+    expect(guest.y).toBe(209)
+    const body = findLabeled(world(), 'guest-body') as unknown as Sprite
+    expect(body.texture).toBe(textures.playerFrames.left[0])
+    expect(body.tint).toBe(hueTint(hue))
+  })
+
+  it('跨图不渲染:远端为 null 时客人容器隐藏(组合根/导演按 mapId 裁决)', () => {
+    const { app, world } = fakeApp()
+    const scene = new WorldScene(app, fakeTextures(), village)
+    scene.update(fakeCore('idle'), 0, 0.016, null, null, false, null)
+    expect(findLabeled(world(), 'guest-player').visible).toBe(false)
+  })
+
+  it('行走相位:位置流移动时 bob 抬起(贴图离地),静止归零回待机', () => {
+    const { app, world } = fakeApp()
+    const scene = new WorldScene(app, fakeTextures(), village)
+    const core = fakeCore('idle')
+    const remote = (px: number, py: number): RemoteGuestRender => ({ mapId: 'village', hue, view: { px, py, facing: 'right' } as unknown as CoreView })
+    scene.update(core, 0.1, 0.016, null, null, false, remote(100, 100))
+    const body = findLabeled(world(), 'guest-body') as unknown as Sprite
+    const idleY = body.position.y
+    // 连续移动数帧:位移推进行走相位,bob 抬起(脚底上提)
+    for (let f = 1; f <= 6; f++) {
+      scene.update(core, 0.1 + f * 0.016, 0.016, null, null, false, remote(100 + f * 4, 100))
+    }
+    const movingY = body.position.y
+    expect(movingY).toBeLessThan(idleY)
+  })
+
+  it('远端重现(断开重进/跨图回来):无瞬移行走伪影(首帧不推进相位)', () => {
+    const { app, world } = fakeApp()
+    const scene = new WorldScene(app, fakeTextures(), village)
+    const core = fakeCore('idle')
+    const remote = (px: number, py: number): RemoteGuestRender => ({ mapId: 'village', hue, view: { px, py, facing: 'down' } as unknown as CoreView })
+    scene.update(core, 0.1, 0.016, null, null, false, remote(100, 100))
+    scene.update(core, 0.2, 0.016, null, null, false, null) // 摘除
+    const body = findLabeled(world(), 'guest-body') as unknown as Sprite
+    // 重现在远处:首帧只定位,不按「远距位移」推相位(行走 bob 不被瞬移拉出);
+    // 两帧取同一呼吸态时刻(0.4s 起进入吸气半周期,避开)
+    scene.update(core, 0.3, 0.016, null, null, false, remote(400, 200))
+    const afterReappear = body.position.y
+    scene.update(core, 0.302, 0.002, null, null, false, remote(400, 200))
+    expect(body.position.y).toBe(afterReappear) // 静止 → 待机呼吸,无行走抬升跳变
+  })
+
+  it('远端随帧重画不泄漏:客人影子逐帧 clear→重画,200 帧指令总数稳定', () => {
+    const { app, world } = fakeApp()
+    const scene = new WorldScene(app, fakeTextures(), village)
+    const core = fakeCore('idle')
+    const remote = (px: number, py: number): RemoteGuestRender => ({ mapId: 'village', hue, view: { px, py, facing: 'down' } as unknown as CoreView })
+    for (let f = 0; f < 4; f++) scene.update(core, f * 0.016, 0.016, null, null, false, remote(100 + f, 100))
+    const total = () => graphicsNodes(world()).reduce((sum, g) => sum + g.context.instructions.length, 0)
+    const baseline = total()
+    for (let f = 4; f < 204; f++) scene.update(core, f * 0.016, 0.016, null, null, false, remote(100 + f, 100))
+    expect(total()).toBe(baseline)
   })
 })

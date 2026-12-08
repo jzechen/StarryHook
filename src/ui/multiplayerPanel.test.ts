@@ -19,10 +19,17 @@ class StubElement {
   textContent = ''
   value = ''
   disabled = false
+  className = ''
+  readonly style = { setProperty: (_name: string, _value: string) => {} }
+  readonly children: StubElement[] = []
   addEventListener(type: string, cb: () => void): void {
     const list = this.listeners.get(type) ?? []
     list.push(cb)
     this.listeners.set(type, list)
+  }
+  setAttribute(_name: string, _value: string): void {}
+  appendChild(child: StubElement): void {
+    this.children.push(child)
   }
   blur(): void {}
   click(): void {
@@ -43,6 +50,7 @@ beforeEach(() => {
       }
       return el
     },
+    createElement: (): StubElement => new StubElement(),
   })
 })
 
@@ -97,7 +105,11 @@ function stubQr(): QrStub {
 
 function makePanel(
   ports = stubPorts(),
-  opts: { isSecure?: boolean; qr?: QrStub } = {},
+  opts: {
+    isSecure?: boolean
+    qr?: QrStub
+    appearance?: { variants: readonly number[]; hue: number; onSelect: (hue: number) => void }
+  } = {},
 ): { panel: MultiplayerPanel; notify: ReturnType<typeof vi.fn>; core: CoreLoop; qr: QrStub } {
   const notify = vi.fn()
   const core = new CoreLoop(new Rng(1))
@@ -109,6 +121,7 @@ function makePanel(
     notify,
     ports,
     qr,
+    appearance: opts.appearance,
   })
   return { panel, notify, core, qr }
 }
@@ -295,6 +308,7 @@ describe('连接建立沿:面板收起 + 双端 toast(票 #71 最小验证面)',
     expect(el('net-connected-view').hidden).toBe(false)
   })
 })
+
 
 describe('QR 主流程 · 房主两态(spec §3.3:等待客人加入 → 扫描客人的码)', () => {
   it('创建房间 → offer 大码渲染(show-offer),状态行「请客人扫描此码」,配对码视图收起', async () => {
@@ -689,3 +703,39 @@ describe('QR 态超时与重渲染(spec §3.5 超时 8–10s 取上限 10s;窗�
 function coreStubIdle(): CoreLoop {
   return { phase: 'idle' } as unknown as CoreLoop
 }
+describe('外观选席(票 #72,spec §1.1/§2.4:加入屏本地先选外观,设备本地键记偏好)', () => {
+  const VARIANTS = [0, 40, 120, 160, 220, 300]
+
+  function appearanceDeps(onSelect: (hue: number) => void = () => {}) {
+    return { variants: VARIANTS, hue: 160, onSelect }
+  }
+
+  it('未联机态渲染色相色板:变体逐一成钮,缺省色相标记选中', () => {
+    makePanel(stubPorts(), { appearance: appearanceDeps() })
+    el('net-entry').click()
+    const swatches = el('net-appearance-swatches').children
+    expect(swatches.length).toBe(VARIANTS.length)
+    const selected = swatches.filter(s => s.className.includes('is-selected'))
+    expect(selected.length).toBe(1)
+  })
+
+  it('点选色相:回调携带所选色相,选中标记随点迁移(偏好持久化归组合根)', () => {
+    const onSelect = vi.fn()
+    makePanel(stubPorts(), { appearance: appearanceDeps(onSelect) })
+    el('net-entry').click()
+    const swatches = el('net-appearance-swatches').children
+    swatches[2]!.click()
+    expect(onSelect).toHaveBeenCalledWith(VARIANTS[2])
+    const selected = swatches.filter(s => s.className.includes('is-selected'))
+    expect(selected.length).toBe(1)
+    expect(selected[0]).toBe(swatches[2])
+  })
+
+  it('未提供外观选席(可选依赖):面板其余行为不受影响', () => {
+    const { panel } = makePanel()
+    el('net-entry').click()
+    expect(panel.isOpen()).toBe(true)
+    expect(el('net-appearance-swatches').children.length).toBe(0)
+  })
+})
+

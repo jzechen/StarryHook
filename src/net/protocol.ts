@@ -18,6 +18,14 @@ import type { Facing, FishQuality, MapId } from '../core/types'
 /** 协议版本:消息信封字段 v 的唯一来源(改协议形态时递增) */
 export const NET_PROTOCOL_VERSION = 1
 
+/**
+ * 游戏版本(票 #72,spec §2.4/§3.5):hello 载荷 `v` 的校验源——与
+ * package.json version 同源(契约测试钉住),版本不符走 reject 'version'
+ * 带原因;与协议信封 `v` 是两个版本字段,勿混(NET_PROTOCOL_VERSION 不符
+ * 在 decode 直接丢弃,不到达校验门)。
+ */
+export const GAME_VERSION = '0.1.0'
+
 /** 联机角色(GLOSSARY:房主 Host / 客人 Guest;装配线双分岔的公共键) */
 export type NetRole = 'host' | 'guest'
 

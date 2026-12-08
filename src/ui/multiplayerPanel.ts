@@ -55,7 +55,20 @@ type NetPanelState = 'idle' | 'pairing' | 'connected'
 type QrStage = 'show-offer' | 'scan-answer' | 'scan-offer' | 'show-answer'
 
 /**
- * 联机面板(票 #71 配对码回退 + 票 #76 QR 主流程,spec #69 §3.2/§3.3/§3.5):
+ * 外观选席(票 #72,spec §1.1/§2.4):加入屏本地先选外观(色相变体)。
+ * 面板只渲染与上报选择;设备本地键的读写归组合根(guestAppearance 单源)。
+ */
+export interface AppearancePicker {
+  /** 色相变体表(加入屏色板序,APPEARANCE_HUES 单源透传) */
+  variants: readonly number[]
+  /** 当前偏好(面板据此标记选中) */
+  hue: number
+  /** 点选回调(组合根持久化 + hello 载荷取值) */
+  onSelect: (hue: number) => void
+}
+
+/**
+ * 联机面板(票 #71 配对码回退 + 票 #76 QR 主流程 + 票 #72 外观选席,spec #69 §3.2/§3.3/§3.5):
  * 顶栏「联机」pill 开;未联机态 = 「创建房间」/「加入房间」+ 同一 Wi-Fi 提示行;
  * 配对态双路径并存——
  * - QR 主流程(默认):房主「等待客人加入」offer 大码 → 「扫描客人的码」次态;
@@ -119,6 +132,33 @@ export class MultiplayerPanel {
   private connectTimer: ReturnType<typeof setTimeout> | null = null
   private copyTimer: ReturnType<typeof setTimeout> | null = null
   private echoLines: string[] = []
+  /** 当前选中外观色相(未提供选席时恒 null) */
+  private appearanceHue: number | null = null
+  /** 色板钮与其色相的并行表(构造期一次;点选只迁移选中标记) */
+  private swatchButtons: { hue: number; el: HTMLButtonElement }[] = []
+
+  /** 渲染外观色板:变体逐一成钮(一次),选中标记随点迁移 */
+  private renderAppearance(picker: AppearancePicker): void {
+    const wrap = document.getElementById('net-appearance-swatches')!
+    if (this.swatchButtons.length === 0) {
+      for (const hue of picker.variants) {
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.setAttribute('aria-label', `外观色相 ${hue}`)
+        btn.style.setProperty('--swatch-hue', String(hue))
+        btn.addEventListener('click', () => {
+          this.appearanceHue = hue
+          this.renderAppearance(picker)
+          picker.onSelect(hue)
+        })
+        wrap.appendChild(btn)
+        this.swatchButtons.push({ hue, el: btn })
+      }
+    }
+    for (const swatch of this.swatchButtons) {
+      swatch.el.className = swatch.hue === this.appearanceHue ? 'net-hue is-selected' : 'net-hue'
+    }
+  }
 
   constructor(
     private deps: {
@@ -128,6 +168,8 @@ export class MultiplayerPanel {
       ports: NetPairingPorts
       qr: QrPanelPorts
       exclusion?: PanelExclusion
+      /** 外观选席(票 #72;可选——未提供时面板其余行为不受影响) */
+      appearance?: AppearancePicker
     },
   ) {
     deps.exclusion?.register(this)
@@ -160,6 +202,10 @@ export class MultiplayerPanel {
     this.peerLineEl = document.getElementById('net-peer-line')!
     this.echoEl = document.getElementById('net-echo')!
     this.endBtn = document.getElementById('net-end') as HTMLButtonElement
+    if (deps.appearance) {
+      this.appearanceHue = deps.appearance.hue
+      this.renderAppearance(deps.appearance)
+    }
 
     this.entryBtn.addEventListener('click', () => {
       // 不安全上下文先行拦截(spec §3.5:点击联机即拦,不放大写、不开面板)
@@ -225,8 +271,10 @@ export class MultiplayerPanel {
   }
 
   /**
-   * 连接建立沿(组合根在通道 open 时调用):配对面板收起 + 双端 toast
-   * 「客人已加入」(spec §3.3 定稿);重开面板显示联机中态。
+   * 连接建立沿(组合根在会话真正建立时调用,票 #72:hello 放行/welcome 到达):
+   * 配对面板收起 + 双端 toast「客人已加入」(spec §3.3 定稿);重开面板显示
+   * 联机中态。回显面不清空——它是整段会话的事件日志(hello/welcome/reject),
+   * 配对期间的行与联机中的行连读。
    */
   onSessionOpened(role: NetRole): void {
     this.clearConnectTimer()
@@ -237,7 +285,6 @@ export class MultiplayerPanel {
     this.state = 'connected'
     this.peerLineEl.textContent = role === 'host' ? '已连接 · 对方:客人' : '已连接 · 对方:房主'
     this.endBtn.textContent = role === 'host' ? '结束联机' : '离开房间'
-    this.echoLines = []
     this.renderEcho()
     this.showError(null)
     this.renderViews()

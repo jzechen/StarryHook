@@ -8,7 +8,7 @@ import { deriveWaterArea, isKnownMapId, SCENE_NAMES, WORLD_MAPS } from '../world
 import { warpAt, type WarpZone } from '../world/warps'
 import { blockedBox, worldCollisionSource } from '../world/worldMap'
 import type { WarpHint } from '../world/warpHint'
-import type { InteractionPromptState } from './worldScene'
+import type { InteractionPromptState, RemoteGuestRender } from './worldScene'
 import type { SceneTextures } from './textures'
 import { SceneBanner } from './sceneBanner'
 import { SceneTransition } from './sceneTransition'
@@ -72,6 +72,8 @@ export class WorldDirector {
   private mapIdValue: MapId
   private saveTimer = 0
   private lastSaved: PlayerPositionSnapshot | null = null
+  /** 落盘门禁总开关(票 #72:客人会话零落盘,spec §3.2「外观偏好除外」) */
+  private persistEnabled = true
   /** 常驻世界之上的屏空间容器(登记序 = 层序;applyWarp 重建场景后按序复位) */
   private readonly pinned: Container[] = []
 
@@ -145,6 +147,11 @@ export class WorldDirector {
     warpPrompt?: WarpHint | null,
     /** 钓上宝箱是否已现身(票 #56,组合根按渲染层追踪器透传给场景) */
     chestActive?: boolean,
+    /**
+     * 远端客人渲染入参(票 #72,spec §2.4「双端同图互渲染、跨图不渲染」):
+     * 跨图裁决在此——客人 mapId 与当前场景一致才传入场景,否则按 null 隐藏。
+     */
+    remote?: RemoteGuestRender | null,
   ): void {
     const action = this.transition.update(dt)
     if (action === 'switch' && this.transition.warp) this.applyWarp(this.transition.warp)
@@ -170,7 +177,9 @@ export class WorldDirector {
     this.trySave(dt)
     // 出口接近浮签(票 #46):过场中强制隐藏(组合根 gating 之外的导演侧
     // 双保险——过场是本层的职责,门禁在本层收口)
-    this.scene.update(this.core, t, dt, promptState, this.transition.locked ? null : warpPrompt, chestActive)
+    // 远端客人(票 #72):跨图不渲染——mapId 比对单点在导演,场景只认同图供给
+    const guestInView = remote && remote.mapId === this.mapIdValue ? remote : null
+    this.scene.update(this.core, t, dt, promptState, this.transition.locked ? null : warpPrompt, chestActive, guestInView)
   }
 
   /**
@@ -202,10 +211,42 @@ export class WorldDirector {
     this.saveTimer = POSITION_SAVE_INTERVAL
   }
 
+  /**
+   * 客人进场(票 #72,spec §2.4 加入流程):直落村舍出生点(恒定、必可行走),
+   * 无过场演出——加入沿世界直接就位;若正处过场中,先撤销过场再落位(既定
+   * 换图不再发生)。客人会话零落盘(spec §3.2):位置快照不读不写,退场恢复。
+   */
+  enterGuestSession(): void {
+    this.persistEnabled = false
+    this.transition.abort()
+    const spawn = WORLD_MAPS.village.spawn
+    if (this.mapIdValue !== 'village') {
+      this.scene.destroy()
+      this.mapIdValue = 'village'
+      this.scene = new WorldScene(this.app, this.textures, WORLD_MAPS.village, this.chestIsOpen)
+      this.app.stage.addChild(this.overlay)
+      for (const container of this.pinned) this.app.stage.addChild(container)
+      // 直落 = 入图:场景横幅与 BGM 起播沿同点通知(与过场 arrived 同缝)
+      this.sceneBanner.begin(SCENE_NAMES.village)
+      this.onSceneEntered('village')
+    }
+    this.core.setWorldCollision(worldCollisionSource(WORLD_MAPS.village))
+    this.core.px = spawn.x
+    this.core.py = spawn.y
+    this.core.facing = 'down'
+    this.core.setWater(deriveWaterArea('village', spawn.x, spawn.y))
+  }
+
+  /** 客人退场(本票基本形态:恢复落盘;断开屏与离场演出归票 #77) */
+  exitGuestSession(): void {
+    this.persistEnabled = true
+  }
+
   /** 空闲存档门禁:仅 idle 落盘(垂钓/过场中零写入);内容不变不重写 */
   private trySave(dt: number): void {
     if (this.transition.locked) return
     if (this.core.phase !== 'idle') return
+    if (!this.persistEnabled) return
     this.saveTimer += dt
     if (this.saveTimer < POSITION_SAVE_INTERVAL) return
     this.saveTimer = 0
