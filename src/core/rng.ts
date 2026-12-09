@@ -38,10 +38,10 @@ export class Rng {
     let sum = 0
     for (const w of weights) sum += w
     let r = this.float() * sum
-    for (let i = 0; i < items.length; i++) {
-      r -= weights[i]
-      if (r <= 0) return items[i]
+    for (const [i, item] of items.entries()) {
+      r -= weights[i]! // 契约:weights 与 items 等长并行(调用方均按目录表/同源 map 构造)
+      if (r <= 0) return item
     }
-    return items[items.length - 1]
+    return items[items.length - 1]! // 兜底:调用方传入的均为非空目录表
   }
 }

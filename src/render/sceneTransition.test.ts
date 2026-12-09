@@ -77,6 +77,27 @@ describe('SceneTransition(接缝:纯状态机,渲染/组合根各取所需)', ()
     expect(t.warp!.target).toBe('river')
   })
 
+  it('abort(票 #72):过场中直落新落位前撤销过场——回 idle、alpha 归零、warp 清空、不报告边沿', () => {
+    for (const at of ['fading-out', 'fading-in'] as const) {
+      const t = machine()
+      if (at === 'fading-in') t.update(WARP_FADE_SECONDS + 0.01) // 走到淡入
+      expect(t.locked).toBe(true)
+      t.abort()
+      expect(t.phase).toBe('idle')
+      expect(t.alpha).toBe(0)
+      expect(t.locked).toBe(false)
+      expect(t.warp).toBeNull()
+      expect(t.update(WARP_FADE_SECONDS + 0.01)).toBe('none') // 撤销后不再报告 switch/arrived
+    }
+  })
+
+  it('abort 幂等:idle 时调用空操作', () => {
+    const t = new SceneTransition()
+    t.abort()
+    expect(t.phase).toBe('idle')
+    expect(t.update(0.1)).toBe('none')
+  })
+
   it('idle 时空转:update 恒 none、alpha 恒 0', () => {
     const t = new SceneTransition()
     expect(t.update(0.5)).toBe('none')

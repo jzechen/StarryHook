@@ -144,7 +144,7 @@ export function parseWorldMap(raw: unknown): WorldMapData {
     const layer = out[name]
     for (let i = 0; i < cells; i++) {
       const gid = layer[i]
-      if (gid === 0) continue
+      if (gid === undefined || gid === 0) continue // 0 = 空白;undefined 被上方解析校验排除,此处仅作类型收窄
       if (name === 'water' || collisionTiles.has(gid - firstGid)) blocked[i] = 1
     }
   }

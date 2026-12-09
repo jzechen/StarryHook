@@ -50,6 +50,9 @@ export class ModePanel {
     // 面板互斥协调器:构造时自注册,打开时经它收起其余面板(第四面板),
     // 组合根不再串互斥回调
     private exclusion?: PanelExclusion,
+    // 入口附加门(票 #75,spec §1.1「重开入口仅房主可得 / 双人会话限时入口不可用」):
+    // 缺省恒放行(单人逐位不变);客人会话中组合根供给恒 false,入口禁用 + 自动收起
+    private entryGate: () => boolean = () => true,
   ) {
     this.exclusion?.register(this)
     this.entryBtn = document.getElementById('mode-entry') as HTMLButtonElement
@@ -92,7 +95,7 @@ export class ModePanel {
     this.bestEl.textContent = this.bestText()
 
     this.entryBtn.addEventListener('click', () => {
-      if (modePanelAllowed(this.core.phase)) this.setOpen(!this.open)
+      if (modePanelAllowed(this.core.phase) && this.entryGate()) this.setOpen(!this.open)
       // 移除按钮焦点,避免之后按空格误触开关(与既有面板入口同理由)
       ;(document.activeElement as HTMLElement | null)?.blur()
     })
@@ -117,7 +120,7 @@ export class ModePanel {
    * 当前模式标识(变化才写 DOM)与打开时的纪录刷新。
    */
   update(core: CoreLoop): void {
-    const allowed = modePanelAllowed(core.phase)
+    const allowed = modePanelAllowed(core.phase) && this.entryGate()
     this.entryBtn.disabled = !allowed
     if (this.open && !allowed) this.setOpen(false)
 

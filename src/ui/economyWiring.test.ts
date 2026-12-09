@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { BackpackStore } from '../core/backpack'
-import { CHESTS } from '../core/chests'
 import { COLLECTIBLES } from '../core/collectibles'
 import { CoreLoop } from '../core/coreLoop'
 import { FISH } from '../core/fishCatalog'
-import { ORDERS_KEY, OrderBoardStore, ORDER_TEMPLATES, orderReward } from '../core/orderBoard'
 import { sellPriceFor, sessionQualityRng, rollQuality } from '../core/quality'
 import { Rng } from '../core/rng'
 import { WalletStore } from '../core/wallet'
@@ -12,9 +10,8 @@ import { memoryStorage } from '../testing/memoryStorage'
 import {
   baitEffectSource,
   buyBaitOutcome,
-  deliverOrderOutcome,
+  combinedPackView,
   equippedBaitView,
-  grantChestLoot,
   grantLoot,
   sellFishOutcome,
 } from './economyWiring'
@@ -219,55 +216,6 @@ describe('摊位卖鱼接线(接缝:sellFishOutcome,取出渔获 + earn 分值×
   })
 })
 
-describe('宝箱掉落结算接线(接缝:grantChestLoot,票 #41 spec §4.5)', () => {
-  it('金币宝箱:开箱即 wallet.earn 入账,金币唯一来源 = 卖鱼 + 宝箱', () => {
-    const wallet = new WalletStore(memoryStorage())
-    const backpack = new BackpackStore(FISH.map(f => f.id), COLLECTIBLES.map(c => c.id))
-    const chest = CHESTS.find(c => c.loot.type === 'coins')!
-    grantChestLoot(chest, wallet, backpack)
-    expect(wallet.coins()).toBe(30)
-    expect(backpack.collectibleEntries()).toEqual([])
-  })
-
-  it('鱼饵宝箱:走库存直加(无扣款),装备槽不动', () => {
-    const wallet = new WalletStore(memoryStorage())
-    const backpack = new BackpackStore(FISH.map(f => f.id), COLLECTIBLES.map(c => c.id))
-    for (const chest of CHESTS) {
-      if (chest.loot.type !== 'bait') continue
-      grantChestLoot(chest, wallet, backpack)
-      expect(wallet.coins()).toBe(0)
-      expect(wallet.baitCount(chest.loot.baitId)).toBe(chest.loot.count)
-      expect(wallet.equippedBait()).toBeNull()
-    }
-  })
-
-  it('收藏品宝箱:backpack.addCollectible 入包(目录 = COLLECTIBLES,票 #41 填充)', () => {
-    const wallet = new WalletStore(memoryStorage())
-    const collectibleIds = COLLECTIBLES.map(c => c.id)
-    const backpack = new BackpackStore(FISH.map(f => f.id), collectibleIds)
-    for (const chest of CHESTS) {
-      if (chest.loot.type !== 'collectible') continue
-      grantChestLoot(chest, wallet, backpack)
-      expect(backpack.countCollectible(chest.loot.collectibleId)).toBe(1)
-    }
-    // 票 #56 有意规格变更:柳纹木雕移出世界宝箱表后,世界表收藏品箱仅剩湖畔珍珠
-    expect(backpack.collectibleEntries().length).toBe(1)
-  })
-
-  it('表内每个宝箱都可结算(内容表与接线对齐,无漏接的掉落类型)', () => {
-    const wallet = new WalletStore(memoryStorage())
-    const backpack = new BackpackStore(FISH.map(f => f.id), COLLECTIBLES.map(c => c.id))
-    expect(() => {
-      for (const chest of CHESTS) grantChestLoot(chest, wallet, backpack)
-    }).not.toThrow()
-    expect(wallet.coins()).toBe(30)
-    expect(wallet.baitCount('xianger')).toBe(5)
-    // 票 #56 有意规格变更:树影的宝箱改掉浓饵 ×3(柳纹木雕改钓获专属)
-    expect(wallet.baitCount('nonger')).toBe(3)
-    expect(backpack.collectibleEntries()).toHaveLength(1)
-  })
-})
-
 describe('钓上宝箱发放接线(接缝:grantLoot,票 #56:宝箱随渔获一并入包)', () => {
   it('金币掉落:wallet.earn 入账(金币唯一来源 = 卖鱼 + 宝箱)', () => {
     const wallet = new WalletStore(memoryStorage())
@@ -297,89 +245,53 @@ describe('钓上宝箱发放接线(接缝:grantLoot,票 #56:宝箱随渔获一�
   })
 })
 
-describe('订单交付接线(接缝:deliverOrderOutcome,票 #55:扣包 + 酬金 + 出新单一体)', () => {
-  /** 预置公告板当前订单 = 快照直写(不依赖池表抽签顺序,测试钉死已知一单) */
-  function boardWith(order: { fishId: string; minQuality: 'normal' | 'silver' | 'gold'; count: number }): OrderBoardStore {
-    const storage = memoryStorage()
-    storage.set(ORDERS_KEY, JSON.stringify({ current: order }))
-    return new OrderBoardStore(new Rng(1), { storage, key: ORDERS_KEY })
-  }
+describe('两包合计视图(接缝:combinedPackView,review 修复:订单持有进度 = 交付口径)', () => {
+  /** 小鱼种 id(目录首位;BackpackStore 目录外忽略,取目录内 id 入包) */
+  const fishId = FISH[0]!.id
+  const collectibleId = COLLECTIBLES[0]?.id ?? 'willow-carving'
 
-  it('交付成功:按低品质在前的贪心扣包,酬金 = 分值 × 数量 × 1.5 入钱包,随即出新单', () => {
-    const board = boardWith({ fishId: 'xiaobaitiao', minQuality: 'silver', count: 3 })
-    const wallet = new WalletStore(memoryStorage())
-    const backpack = new BackpackStore(FISH.map(f => f.id))
-    backpack.addFish('xiaobaitiao', 'silver', 3)
-    backpack.addFish('xiaobaitiao', 'gold', 1)
-    const deliver = deliverOrderOutcome(board, backpack, wallet)
-    expect(deliver()).toBe('ok')
-    // 银星堆先出:3 条全从银星堆扣,金星堆不动
-    expect(backpack.count('xiaobaitiao', 'silver')).toBe(0)
-    expect(backpack.count('xiaobaitiao', 'gold')).toBe(1)
-    // 酬金 = 10 分 × 3 条 × 1.5 = 45(与品质无关)
-    expect(wallet.coins()).toBe(45)
-    // 队列制:交付完成即出新单(不同单,池表内)
-    expect(ORDER_TEMPLATES).toContainEqual(board.current())
-    expect(board.current()).not.toEqual({ fishId: 'xiaobaitiao', minQuality: 'silver', count: 3 })
+  it('同鱼种同品质跨包相加:count = 本包 + 对方包(与执行器交付校验同口径)', () => {
+    const own = new BackpackStore(FISH.map(f => f.id))
+    const other = new BackpackStore(FISH.map(f => f.id))
+    own.addFish(fishId, 'normal', 1)
+    other.addFish(fishId, 'normal', 2)
+    other.addFish(fishId, 'gold', 2)
+    const view = combinedPackView(own, other)
+    expect(view.count(fishId, 'normal')).toBe(3) // 1(本包)+ 2(对方包)
+    expect(view.count(fishId, 'gold')).toBe(2)
+    expect(view.count(fishId, 'silver')).toBe(0)
   })
 
-  it('品质不足拒绝:普通堆再多也不补(quality 分列),不扣包、不入账、不换单', () => {
-    const order = { fishId: 'wenzhongji', minQuality: 'silver' as const, count: 2 }
-    const board = boardWith(order)
-    const wallet = new WalletStore(memoryStorage())
-    const backpack = new BackpackStore(FISH.map(f => f.id))
-    backpack.addFish('wenzhongji', 'normal', 10)
-    const deliver = deliverOrderOutcome(board, backpack, wallet)
-    expect(deliver()).toBe('quality')
-    expect(backpack.count('wenzhongji', 'normal')).toBe(10)
-    expect(wallet.coins()).toBe(0)
-    expect(board.current()).toEqual(order)
+  it('收藏品同 id 跨包相加', () => {
+    const own = new BackpackStore(FISH.map(f => f.id), COLLECTIBLES.map(c => c.id))
+    const other = new BackpackStore(FISH.map(f => f.id), COLLECTIBLES.map(c => c.id))
+    own.addCollectible(collectibleId)
+    other.addCollectible(collectibleId)
+    other.addCollectible(collectibleId)
+    const view = combinedPackView(own, other)
+    expect(view.countCollectible(collectibleId)).toBe(3)
   })
 
-  it('缺鱼拒绝(missing 分列):数量不足不扣包、不入账、不换单', () => {
-    const order = { fishId: 'qiqiuHetun', minQuality: 'normal' as const, count: 3 }
-    const board = boardWith(order)
-    const wallet = new WalletStore(memoryStorage())
-    const backpack = new BackpackStore(FISH.map(f => f.id))
-    backpack.addFish('qiqiuHetun', 'normal', 2)
-    const deliver = deliverOrderOutcome(board, backpack, wallet)
-    expect(deliver()).toBe('missing')
-    expect(backpack.count('qiqiuHetun', 'normal')).toBe(2)
-    expect(wallet.coins()).toBe(0)
-    expect(board.current()).toEqual(order)
+  it('entries = 两包堆叠拼接(本包在前,与交付者优先扣自己包的次序同向)', () => {
+    const own = new BackpackStore(FISH.map(f => f.id))
+    const other = new BackpackStore(FISH.map(f => f.id))
+    own.addFish(fishId, 'gold', 1)
+    other.addFish(fishId, 'silver', 2)
+    const view = combinedPackView(own, other)
+    expect(view.entries()).toEqual([
+      { fishId, quality: 'gold', count: 1 },
+      { fishId, quality: 'silver', count: 2 },
+    ])
   })
 
-  it('混合品质凑数:银星 + 金星两段一起扣(跨堆凑满一单)', () => {
-    const board = boardWith({ fishId: 'shandiansuo', minQuality: 'silver', count: 4 })
-    const wallet = new WalletStore(memoryStorage())
-    const backpack = new BackpackStore(FISH.map(f => f.id))
-    backpack.addFish('shandiansuo', 'normal', 9)
-    backpack.addFish('shandiansuo', 'silver', 1)
-    backpack.addFish('shandiansuo', 'gold', 3)
-    const deliver = deliverOrderOutcome(board, backpack, wallet)
-    expect(deliver()).toBe('ok')
-    expect(backpack.count('shandiansuo', 'normal')).toBe(9) // 普通堆不参与(门槛银星)
-    expect(backpack.count('shandiansuo', 'silver')).toBe(0) // 银星 1 条先出
-    expect(backpack.count('shandiansuo', 'gold')).toBe(0) // 金星 3 条补满
-    expect(wallet.coins()).toBe(300) // 50 分 × 4 条 × 1.5(酬金与品质无关)
-  })
-
-  it('连续交付:一单交完再交下一单(队列轮转,酬金逐单入账)', () => {
-    const board = boardWith({ fishId: 'xiaobaitiao', minQuality: 'normal', count: 2 })
-    const wallet = new WalletStore(memoryStorage())
-    const backpack = new BackpackStore(FISH.map(f => f.id))
-    // 全鱼种 × 三品质满仓:池表轮转到哪单都可直接交付(本测只验链路)
-    for (const fish of FISH) {
-      for (const quality of ['normal', 'silver', 'gold'] as const) backpack.addFish(fish.id, quality, 9)
-    }
-    const deliver = deliverOrderOutcome(board, backpack, wallet)
-    expect(deliver()).toBe('ok')
-    expect(wallet.coins()).toBe(30) // 首单 = 10 分 × 2 条 × 1.5(快照钉死)
-    const second = board.current()
-    const fish = FISH.find(f => f.id === second.fishId)!
-    expect(deliver()).toBe('ok')
-    // 第二单酬金 = 该鱼分值 × 数量 × 1.5(公式单测已钉,此处验接线逐单入账)
-    expect(wallet.coins()).toBe(30 + orderReward(fish.score, second.count))
-    expect(backpack.count(second.fishId, 'normal')).toBe(9 - (second.minQuality === 'normal' ? second.count : 0))
+  it('单人退化(对方包为空):读数与本包逐位一致(既有行为不变)', () => {
+    const own = new BackpackStore(FISH.map(f => f.id), COLLECTIBLES.map(c => c.id))
+    own.addFish(fishId, 'normal', 2)
+    own.addCollectible(collectibleId)
+    const view = combinedPackView(own, new BackpackStore(FISH.map(f => f.id), COLLECTIBLES.map(c => c.id)))
+    expect(view.count(fishId, 'normal')).toBe(2)
+    expect(view.entries()).toEqual(own.entries())
+    expect(view.collectibleEntries()).toEqual(own.collectibleEntries())
+    expect(view.countCollectible(collectibleId)).toBe(1)
   })
 })

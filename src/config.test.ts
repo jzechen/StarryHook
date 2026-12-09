@@ -37,10 +37,10 @@ function expectEasierThanBamboo(rod: (typeof RODS)[number]): void {
 
 describe('竿档表 RODS(接缝:配置)', () => {
   it('竹竿参数与现行绿条配置逐字一致(独立字面量对照)', () => {
-    expect(RODS[0].id).toBe('zhugan')
-    expect(RODS[0].name).toBe('竹竿')
-    expect(RODS[0].unlockLevel).toBe(1)
-    expect(RODS[0].params).toEqual(BAMBOO)
+    expect(RODS[0]!.id).toBe('zhugan')
+    expect(RODS[0]!.name).toBe('竹竿')
+    expect(RODS[0]!.unlockLevel).toBe(1)
+    expect(RODS[0]!.params).toEqual(BAMBOO)
   })
 
   it('三档竿:解锁等级 1/3/6 严格递增,竹竿在首位', () => {
@@ -49,22 +49,22 @@ describe('竿档表 RODS(接缝:配置)', () => {
   })
 
   it('碳竿(解锁 L3):相对竹竿总幅度 ±15% 内,方向只会更容易', () => {
-    expect(RODS[1].name).toBe('碳竿')
-    expect(RODS[1].unlockLevel).toBe(3)
-    expectEasierThanBamboo(RODS[1])
+    expect(RODS[1]!.name).toBe('碳竿')
+    expect(RODS[1]!.unlockLevel).toBe(3)
+    expectEasierThanBamboo(RODS[1]!)
   })
 
   it('星钩(解锁 L6):相对竹竿总幅度 ±15% 内,方向只会更容易', () => {
-    expect(RODS[2].name).toBe('星钩')
-    expect(RODS[2].unlockLevel).toBe(6)
-    expectEasierThanBamboo(RODS[2])
+    expect(RODS[2]!.name).toBe('星钩')
+    expect(RODS[2]!.unlockLevel).toBe(6)
+    expectEasierThanBamboo(RODS[2]!)
   })
 
   it('任意相邻两档之间步进也在 ±15% 内(档间步进克制)', () => {
     for (let i = 1; i < RODS.length; i++) {
       for (const { key } of EASIER_DIRECTION) {
-        const prev = RODS[i - 1].params[key]
-        const delta = Math.abs((RODS[i].params[key] - prev) / prev)
+        const prev = RODS[i - 1]!.params[key]
+        const delta = Math.abs((RODS[i]!.params[key] - prev) / prev)
         expect(delta).toBeLessThanOrEqual(STEP_LIMIT)
       }
     }

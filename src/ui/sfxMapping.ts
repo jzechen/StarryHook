@@ -1,4 +1,4 @@
-import type { MapId } from '../core/types'
+import type { LoopPhase, MapId } from '../core/types'
 
 /**
  * 音效事件 → 音效文件标识的映射(纯函数,表驱动)。
@@ -72,4 +72,27 @@ const BGM_TABLE: Record<MapId, SfxId> = {
 /** 查场景对应的 BGM 轨文件标识 */
 export function bgmForScene(mapId: MapId): SfxId {
   return BGM_TABLE[mapId]
+}
+
+/**
+ * 垂钓相边沿 → 音效事件(纯函数,review 修复:边沿源与边沿判定收进单源):
+ * 组合根每帧以「上一帧相位, 本帧相位」喂入——抛水/咬钩/捕获/脱钩四条沿出
+ * 事件,其余沿(idle/charging/minigame)与同相位稳态返回 null。边沿**源**由
+ * 组合根决定:单人/房主 = 本机核心相位,客人会话中 = 镜像竿相(本地核心恒
+ * idle,不切源客人自己钓鱼全程无声)。
+ */
+export function phaseEdgeSfx(prev: LoopPhase, curr: LoopPhase): SfxEvent | null {
+  if (curr === prev) return null
+  switch (curr) {
+    case 'waiting':
+      return 'cast-splash'
+    case 'bite':
+      return 'bite'
+    case 'caught':
+      return 'catch'
+    case 'escaped':
+      return 'escape'
+    default:
+      return null
+  }
 }

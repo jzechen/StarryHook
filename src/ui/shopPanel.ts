@@ -1,11 +1,10 @@
 import { BAITS, RODS, type BaitDef } from '../config'
-import type { BackpackEntry, BackpackStore } from '../core/backpack'
-import type { CoreLoop } from '../core/coreLoop'
+import type { BackpackEntry } from '../core/backpack'
+import type { FishQuality, LoopPhase } from '../core/types'
 import { FISH } from '../core/fishCatalog'
 import { sellPriceFor } from '../core/quality'
-import type { FishQuality } from '../core/types'
-import type { ProgressionStore } from '../core/progression'
-import type { WalletStore } from '../core/wallet'
+import type { IntentBuyOutcome, IntentSellOutcome } from '../net/intentExecutor'
+import type { BackpackView, ProgressionView, WalletView } from './economyViews'
 import { PanelExclusion } from './panelExclusion'
 import { qualityLabel } from './qualityLabel'
 import { shopPanelAllowed } from './shopPanelPolicy'
@@ -13,14 +12,16 @@ import { shopPanelAllowed } from './shopPanelPolicy'
 /**
  * 一次购买的语义结果(回调返回,面板据此给行内反馈):
  * ok = 成功;insufficient = 金币不足;meaningless = 无意义购买(重复购竿、初始竿、已有更高档)。
+ * 单源在执行器(票 #75:IntentBuyOutcome),此处为面板侧别名。
  */
-export type ShopBuyOutcome = 'ok' | 'insufficient' | 'meaningless'
+export type ShopBuyOutcome = IntentBuyOutcome
 
 /**
  * 一次卖鱼的语义结果(回调返回,行内反馈沿 ShopBuyOutcome 风格,票 #39):
- * ok = 卖出;empty = 没有可卖的渔获(空堆叠/目录外鱼种,正常操作不可达)。
+ * ok = 卖出;empty = 没有可卖的渔获(空堆叠/目录外鱼种)。
+ * 单源在执行器(票 #75:IntentSellOutcome),此处为面板侧别名。
  */
-export type ShopSellOutcome = 'ok' | 'empty'
+export type ShopSellOutcome = IntentSellOutcome
 
 /** 购买反馈的停留时长(行内提示自动消失;关闭面板立即清除) */
 const FEEDBACK_MS = 3000
@@ -72,16 +73,17 @@ export class ShopPanel {
   private feedbackTimer: number | null = null
 
   constructor(
-    private wallet: WalletStore,
-    private progression: ProgressionStore,
-    // 购买回调:组合根接线(购竿 = 预检 → purchaseRod → spend → 换竿生效;购饵 = buyBait + 自动装备)
-    private onBuyRod: (rodId: string) => ShopBuyOutcome,
-    private onBuyBait: (baitId: string) => ShopBuyOutcome,
-    // 装备回调:组合根接线 wallet.equip(装备槽一种,切换不清余量——既有语义)
+    private wallet: WalletView,
+    private progression: ProgressionView,
+    // 购买回调:组合根接线(会话中 = 意图上行,回执一个 RTT 后随 outcome 事件
+    // 到达 → 返回 null = 本拍不给行内反馈,不做乐观反馈,spec §2.3)
+    private onBuyRod: (rodId: string) => ShopBuyOutcome | null,
+    private onBuyBait: (baitId: string) => ShopBuyOutcome | null,
+    // 装备回调:组合根接线(会话中 = 意图上行;单机 = wallet.equip)
     private onEquipBait: (baitId: string) => void,
-    // 渔获区块(票 #39):背包堆叠只读消费 + 卖出回调(组合根接线 sellFishOutcome)
-    private backpack: BackpackStore,
-    private onSellFish: (fishId: string, quality: FishQuality, count: number) => ShopSellOutcome,
+    // 渔获区块(票 #39):背包堆叠只读消费 + 卖出回调(组合根接线执行器)
+    private backpack: BackpackView,
+    private onSellFish: (fishId: string, quality: FishQuality, count: number) => ShopSellOutcome | null,
     // 面板互斥协调器:构造时自注册,打开时经它收起其余面板(图鉴/模式)
     private exclusion?: PanelExclusion,
   ) {
@@ -155,9 +157,10 @@ export class ShopPanel {
     return this.opened
   }
 
-  /** 每帧调用:同步可用性、离开待机自动收起、打开时刷新余额与各行(变化才写 DOM) */
-  update(core: CoreLoop): void {
-    this.allowed = shopPanelAllowed(core.phase)
+  /** 每帧调用:同步可用性、离开待机自动收起、打开时刷新余额与各行(变化才写 DOM)。
+   * 相位来源 = 组合根供给(客人会话中 = 镜像竿相,spec §2.1 垂钓权威在房主)。 */
+  update(phaseSource: { phase: LoopPhase }): void {
+    this.allowed = shopPanelAllowed(phaseSource.phase)
     if (this.opened && !this.allowed) this.setOpen(false)
     if (this.opened) this.refresh()
   }
@@ -203,8 +206,11 @@ export class ShopPanel {
     return btn
   }
 
-  /** 购买结果 → 行内提示:成功给确认文案,不足/无意义给明确拒绝原因(不用 alert) */
-  private report(outcome: ShopBuyOutcome, okText: string, itemName: string): void {
+  /** 购买结果 → 行内提示:成功给确认文案,不足/无意义给明确拒绝原因(不用 alert)。
+   * null = 意图上行中(回执未到),本拍不给反馈(不做乐观反馈,spec §2.3);
+   * 公开给组合根:客人 outcome 回执到达时由此路由行内反馈(票 #75)。 */
+  report(outcome: ShopBuyOutcome | null, okText: string, itemName: string): void {
+    if (outcome === null) return
     if (outcome === 'ok') this.showFeedback(okText)
     else if (outcome === 'insufficient') this.showFeedback(`金币不足,买不起「${itemName}」`)
     else this.showFeedback(`无法购买「${itemName}」:已拥有或已有更高档`)
@@ -325,13 +331,15 @@ export class ShopPanel {
     return root
   }
 
-  /** 卖出结果 → 行内提示:成功给确认文案与到账金额;空包给明确拒绝原因(不用 alert) */
-  private reportSell(
-    outcome: ShopSellOutcome,
+  /** 卖出结果 → 行内提示:成功给确认文案与到账金额;空包给明确拒绝原因(不用 alert)。
+   * null = 意图上行中(回执未到),本拍不给反馈;公开给组合根路由 outcome 回执(票 #75)。 */
+  reportSell(
+    outcome: ShopSellOutcome | null,
     label: string,
     count: number,
     unitPrice: number,
   ): void {
+    if (outcome === null) return
     // ok ⇒ 实际取出 ≥ 1(接线侧空取返回 empty,不会以 ok 落到 0 条)
     if (outcome === 'ok') {
       this.showFeedback(`卖出「${label}」×${count},+${unitPrice * count} 金币`)

@@ -3,11 +3,15 @@ import { describe, expect, it, vi } from 'vitest'
 import { FISH } from '../core/fishCatalog'
 import { PLAYER_POSITION_KEY } from '../core/playerPosition'
 import { CoreLoop } from '../core/coreLoop'
+import type { CoreView } from '../core/coreView'
 import { Rng } from '../core/rng'
 import type { KvStorage } from '../core/kvSnapshot'
 import type { UpdateInput } from '../core/coreLoop'
 import type { SceneTextures } from './textures'
 import { WorldDirector } from './worldDirector'
+import { WorldScene } from './worldScene'
+import type { RemoteGuestRender } from './worldScene'
+import { WORLD_MAPS } from '../world/maps'
 
 /**
  * 世界导演(票 #35 端到端编排缝):开机按快照恢复(位置+朝向+水域)、
@@ -414,5 +418,180 @@ describe('WorldDirector:入图沿(票 #54 BGM 切轨挂点,与场景横幅同点
       t += DT
     }
     expect(entered).toEqual(['river'])
+  })
+})
+
+describe('WorldDirector:客人进场(票 #72,spec §2.4:出生点 = 村舍出生点,客人零落盘)', () => {
+  /** 从村舍走到河谷(过场走满),得到 mapId = river 的导演 */
+  function directorOnRiver(core: CoreLoop, director: WorldDirector): void {
+    core.px = VILLAGE_EAST_IN.x
+    core.py = VILLAGE_EAST_IN.y
+    core.facing = 'right'
+    let t = 0
+    tick(director, core, t, DT)
+    t += DT
+    for (let i = 0; i < 120 && director.inputLocked; i++) {
+      tick(director, core, t, DT)
+      t += DT
+    }
+    expect(director.mapId).toBe('river')
+  }
+
+  it('客人进场:直落村舍出生点(idle、朝下、水域 = 池塘),无过场', () => {
+    const core = new CoreLoop(new Rng(1))
+    const director = new WorldDirector({ app: fakeApp(), textures: fakeTextures(), core, storage: countingKv() })
+    director.enterGuestSession()
+    expect(director.mapId).toBe('village')
+    expect(core.px).toBe(WORLD_MAPS.village.spawn.x)
+    expect(core.py).toBe(WORLD_MAPS.village.spawn.y)
+    expect(core.facing).toBe('down')
+    expect(core.area).toBe('pond')
+    expect(director.inputLocked).toBe(false)
+  })
+
+  it('跨图进场:河谷 → 村舍出生点(换图落位 + 碰撞随图注入 + 入图沿通知)', () => {
+    const core = new CoreLoop(new Rng(1))
+    const entered: string[] = []
+    const director = new WorldDirector({
+      app: fakeApp(),
+      textures: fakeTextures(),
+      core,
+      storage: countingKv(),
+      onSceneEntered: mapId => entered.push(mapId),
+    })
+    directorOnRiver(core, director)
+    entered.length = 0
+    director.enterGuestSession()
+    expect(director.mapId).toBe('village')
+    expect(core.px).toBe(WORLD_MAPS.village.spawn.x)
+    expect(core.py).toBe(WORLD_MAPS.village.spawn.y)
+    expect(entered).toEqual(['village']) // 入图沿恰好一次(BGM 随图起播)
+  })
+
+  it('客人会话零落盘:行走不写存档;退场后恢复落盘(spec §3.2「客人零落档」)', () => {
+    const kv = countingKv()
+    const core = new CoreLoop(new Rng(1))
+    const director = new WorldDirector({ app: fakeApp(), textures: fakeTextures(), core, storage: kv })
+    director.enterGuestSession()
+    let t = 0
+    for (let i = 0; i < 90; i++) {
+      tick(director, core, t, DT, { holding: false, moveX: 1, moveY: 0 })
+      t += DT
+    }
+    expect(core.px).toBeGreaterThan(WORLD_MAPS.village.spawn.x) // 确实走了
+    expect(kv.writes).toBe(0) // 会话中零写入
+    director.exitGuestSession()
+    for (let i = 0; i < 40; i++) {
+      tick(director, core, t, DT)
+      t += DT
+    }
+    expect(kv.writes).toBeGreaterThan(0) // 退场后恢复(客人设备自己的档)
+  })
+
+  it('过场中进场:先撤销过场再落位(既定换图不再发生)', () => {
+    const core = new CoreLoop(new Rng(1))
+    const director = new WorldDirector({ app: fakeApp(), textures: fakeTextures(), core, storage: countingKv() })
+    core.px = VILLAGE_EAST_IN.x // 触发东出口过场
+    core.py = VILLAGE_EAST_IN.y
+    tick(director, core, 0, DT)
+    expect(director.inputLocked).toBe(true)
+    director.enterGuestSession()
+    expect(director.inputLocked).toBe(false)
+    expect(director.mapId).toBe('village')
+    expect(core.px).toBe(WORLD_MAPS.village.spawn.x)
+    // 撤销后的帧不再触发换图(落位不被过场覆盖)
+    for (let i = 0; i < 60; i++) tick(director, core, i * DT, DT)
+    expect(director.mapId).toBe('village')
+    expect(core.px).toBe(WORLD_MAPS.village.spawn.x)
+  })
+})
+
+describe('WorldDirector:跨图不渲染客人(票 #72,spec §2.4 双端同图互渲染)', () => {
+  function guestSpriteOnStage(stage: Container): Container {
+    let found: Container | undefined
+    const walk = (node: Container): void => {
+      if (node.label === 'guest-player') found = node
+      for (const child of node.children) walk(child)
+    }
+    walk(stage)
+    if (!found) throw new Error('场景树里没有 label=guest-player 的容器')
+    return found
+  }
+
+  const remoteOn = (mapId: 'village' | 'river'): RemoteGuestRender => ({
+    mapId,
+    hue: 200,
+    bobberOffset: 8,
+    view: { px: 300, py: 208, facing: 'down' } as CoreView,
+  })
+
+  it('客人与房主同图:传入场景渲染(可见);跨图:裁决为 null(隐藏)', () => {
+    const core = new CoreLoop(new Rng(1))
+    const app = fakeApp()
+    const director = new WorldDirector({ app, textures: fakeTextures(), core, storage: countingKv() })
+    // 村舍开机:同图 → 可见
+    director.update(0, DT, null, null, false, remoteOn('village'))
+    expect(guestSpriteOnStage(app.stage).visible).toBe(true)
+    // 客人在河谷(房主仍在村舍):不渲染
+    director.update(0.1, DT, null, null, false, remoteOn('river'))
+    expect(guestSpriteOnStage(app.stage).visible).toBe(false)
+    // 回到同图:恢复渲染
+    director.update(0.2, DT, null, null, false, remoteOn('village'))
+    expect(guestSpriteOnStage(app.stage).visible).toBe(true)
+  })
+
+  it('无客人(缺省):不渲染,既有调用方零改动', () => {
+    const core = new CoreLoop(new Rng(1))
+    const app = fakeApp()
+    const director = new WorldDirector({ app, textures: fakeTextures(), core, storage: countingKv() })
+    director.update(0, DT)
+    expect(guestSpriteOnStage(app.stage).visible).toBe(false)
+  })
+})
+
+// —— 垂钓演出接线(票 #74,spec §4.2):本机漂位偏移随会话设置并在换图后保持;
+// ownView 透传场景(客人屏自己的组合视图,本地移动 + 镜像竿相)——
+describe('WorldDirector:垂钓演出接线(票 #74)', () => {
+  it('setBobberOffset 转发当前场景,换图重建场景后仍生效(偏移不随场景重建丢失)', () => {
+    const spy = vi.spyOn(WorldScene.prototype, 'setBobberOffset')
+    try {
+      const core = new CoreLoop(new Rng(1))
+      const director = new WorldDirector({ app: fakeApp(), textures: fakeTextures(), core, storage: countingKv() })
+      director.setBobberOffset(-8)
+      expect(spy).toHaveBeenLastCalledWith(-8)
+      spy.mockClear()
+      // 走入村舍东出口 → 过场换图重建场景:新场景按登记偏移重放
+      core.px = VILLAGE_EAST_IN.x
+      core.py = VILLAGE_EAST_IN.y
+      core.facing = 'right'
+      tick(director, core, 0, DT)
+      let t = DT
+      for (let i = 0; i < 120 && director.inputLocked; i++) {
+        tick(director, core, t, DT)
+        t += DT
+      }
+      expect(director.mapId).toBe('river')
+      expect(spy).toHaveBeenCalledWith(-8)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('update 第 7 参 ownView 透传场景渲染(缺省 = 导演核心本体,单人零改动)', () => {
+    const core = new CoreLoop(new Rng(1))
+    const app = fakeApp()
+    const director = new WorldDirector({ app, textures: fakeTextures(), core, storage: countingKv() })
+    const worldRoot = () => (app.stage as unknown as Container).children[0]!
+    // 缺省:相机跟随核心本体(出生点 72,72)
+    director.update(0, DT)
+    const baseX = worldRoot().position.x
+    // ownView 在远处:相机跟随 ownView(透传生效)
+    const far = { px: 900, py: 300, facing: 'down', phase: 'idle', area: 'pond' } as unknown as CoreView
+    director.update(DT, DT, null, null, false, null, far)
+    const movedX = worldRoot().position.x
+    expect(movedX).not.toBe(baseX)
+    // ownView 缺省回落核心本体
+    director.update(2 * DT, DT)
+    expect(worldRoot().position.x).toBe(baseX)
   })
 })

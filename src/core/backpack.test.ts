@@ -197,4 +197,16 @@ describe('背包 kv 持久化(票 #40 spec §4.6:readKvSnapshot 校验降级,损
     bp.addFish('xiaobaitiao', 'normal')
     expect(bp.count('xiaobaitiao', 'normal')).toBe(1)
   })
+
+  it('clear 清空两分区(票 #75:客人会话包的离场即散,spec §1.3)', () => {
+    const kv = memoryKv()
+    const bp = new BackpackStore(ids, ['luozi'], { storage: kv, key: 'starryhook:backpack' })
+    bp.addFish('xiaobaitiao', 'gold', 3)
+    bp.addCollectible('luozi', 2)
+    bp.clear()
+    expect(bp.entries()).toEqual([])
+    expect(bp.collectibleEntries()).toEqual([])
+    // 变动即落盘纪律:清空即覆写空快照(与 add/take 同口径)
+    expect(JSON.parse(kv.raw('starryhook:backpack')!)).toEqual({ fish: [], collectibles: [] })
+  })
 })

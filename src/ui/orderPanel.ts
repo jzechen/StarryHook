@@ -1,12 +1,11 @@
-import type { BackpackStore } from '../core/backpack'
-import type { CoreLoop } from '../core/coreLoop'
+import type { LoopPhase } from '../core/types'
 import { FISH } from '../core/fishCatalog'
 import {
   orderReward,
   qualifyingCount,
-  type OrderBoardStore,
   type OrderDef,
 } from '../core/orderBoard'
+import type { BackpackView, OrderBoardView } from './economyViews'
 import { qualityLabel } from './qualityLabel'
 import { PanelExclusion } from './panelExclusion'
 import { orderPanelAllowed } from './orderPanelPolicy'
@@ -47,11 +46,11 @@ export class OrderPanel {
 
   constructor(
     // 只读消费:公告板当前订单(交付动作走回调,面板不写板)
-    private board: OrderBoardStore,
-    // 只读消费:背包堆叠(「持有 x/n」达标进度)
-    private backpack: BackpackStore,
-    // 交付回调:组合根接线 deliverOrderOutcome(校验 + 扣包 + 酬金 + 出新单一体)
-    private onDeliver: () => OrderDeliverOutcome,
+    private board: OrderBoardView,
+    // 只读消费:背包堆叠(「持有 x/n」达标进度;客人 = 两包合计的镜像读数)
+    private backpack: BackpackView,
+    // 交付回调:组合根接线(会话中 = 意图上行,null = 回执未到不给反馈)
+    private onDeliver: () => OrderDeliverOutcome | null,
     // 面板互斥协调器:构造时自注册,打开时经它收起其余面板
     private exclusion?: PanelExclusion,
   ) {
@@ -81,9 +80,10 @@ export class OrderPanel {
     return this.opened
   }
 
-  /** 每帧调用:同步可用性、离开待机自动收起、打开时刷新订单行(变化才写 DOM) */
-  update(core: CoreLoop): void {
-    this.allowed = orderPanelAllowed(core.phase)
+  /** 每帧调用:同步可用性、离开待机自动收起、打开时刷新订单行(变化才写 DOM)。
+   * 相位来源 = 组合根供给(客人会话中 = 镜像竿相)。 */
+  update(phaseSource: { phase: LoopPhase }): void {
+    this.allowed = orderPanelAllowed(phaseSource.phase)
     if (this.opened && !this.allowed) this.setOpen(false)
     if (this.opened) this.refresh()
   }
@@ -152,8 +152,10 @@ export class OrderPanel {
     return root
   }
 
-  /** 交付结果 → 行内提示:成功给酬金到账(面板随签名刷新显示新单),拒绝分列原因 */
-  private reportDeliver(outcome: OrderDeliverOutcome, order: OrderDef, fishName: string): void {
+  /** 交付结果 → 行内提示:成功给酬金到账(面板随签名刷新显示新单),拒绝分列原因。
+   * null = 意图上行中(回执未到),本拍不给反馈;公开给组合根路由 outcome 回执(票 #75)。 */
+  reportDeliver(outcome: OrderDeliverOutcome | null, order: OrderDef, fishName: string): void {
+    if (outcome === null) return
     if (outcome === 'ok') {
       const fish = FISH.find(f => f.id === order.fishId)!
       this.showFeedback(`已交付「${fishName}」×${order.count},酬金 +${orderReward(fish.score, order.count)} 金币`)

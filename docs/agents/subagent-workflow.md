@@ -19,14 +19,28 @@ merger:
 1. 串行执行:同一时刻主检出只进一个 merger;
 2. 进场先 `git checkout <整合分支> && git status --short` 确认干净;
    发现外来未跟踪/未提交文件 → 原样保留并在报告里指出,不吞不删;
-3. 合并后复跑 `pnpm test && pnpm typecheck && pnpm build` 再报告;
+3. 合并后按「验证口径」复跑(变更域定向 vitest + 全量 typecheck/build)再报告;
 4. 报告合并结果前先 `git branch --merged <整合分支>` 核实各票分支状态,
-   不凭记忆断言「某分支未并入」。
+   不凭记忆断言「某分支未并入」;
+5. 全部实现票合并后开 **draft PR**(base = 主线)让 CI 跑一轮
+   typecheck+test+build,再交人决定推/合——本地整合分支 CI 从未见过,
+   不把 CI 盲区交给人合并。
+
+## 验证口径(2026-12-08 用户定)
+
+- **定向单测 + 全量 typecheck/build**:验证只跑变更域定向 vitest
+  (如 `pnpm test src/net src/ui`,以实际改动域为准),不跑全量 `pnpm test`;
+  `pnpm typecheck` 与 `pnpm build` 照常全量。全绿看定向域 passed,
+  不以总测试数论绿。
+- 全量 `pnpm test` 仅两类时刻跑:验证 vitest 配置本身,或 CI(draft PR)。
 
 ## 实现者简报模板
 
 每张实现票的简报必含以下七项,缺一即按本文件补齐:
 
+0. **开工先认领**:`gh issue edit <n> --add-assignee @me`,先于一切写操作——
+   会话中途死掉会留下认领痕迹;未认领的半成品是下一会话的法证负担(2026-12-08
+   教训:#73/#76 双双带着未提交/中断合并的现场且零认领,靠 worktree 法证找回);
 1. 工单号与 `gh issue view <n> --json title,body` 读取指令;
 2. 上下文指针(整合缝笔记路径 + 本票相关回写节);
 3. worktree 自检两命令(见上);
@@ -40,6 +54,6 @@ merger:
 
 - 整合分支按 effort 命名(如 `world-v2`、`ui-polish-2`),基于当时主线开出;
   全部票合并并 review 修复后,由人决定推 origin / 合回主线。
-- 跨票事实写仓库外的共享笔记(当前:
-  `/Users/jzechen/work/ts/StarryHook-spec-notes/01-integration-seams.md`);
-  实现完成后回写「实施结果回写」节——下一张简报只给指针,不抄内容。
+- 跨票事实写共享笔记 `docs/notes/integration-seams.md`(2026-12-09 起随仓库版本
+  控制,原仓库外路径已废弃);实现完成后回写「实施结果回写」节——下一张简报只
+  给指针,不抄内容。票级细节单源 = 票面关票决议,笔记只留跨票接缝。

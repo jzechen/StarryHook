@@ -263,11 +263,11 @@ describe('出口图与三图连通(村舍 ↔ 河谷 ↔ 湖畔)', () => {
   it('出口拓扑:村舍东 1 条 → 河谷;河谷西/东各 1 → 村舍/湖畔;湖畔西 1 → 河谷', () => {
     const w = warpsByMap()
     expect(w.village).toHaveLength(1)
-    expect(w.village[0]!.target).toBe('river')
+    expect(w.village![0]!.target).toBe('river')
     expect(w.river).toHaveLength(2)
-    expect(w.river.map(x => x.target).sort()).toEqual(['lake', 'village'])
+    expect(w.river!.map(x => x.target).sort()).toEqual(['lake', 'village'])
     expect(w.lake).toHaveLength(1)
-    expect(w.lake[0]!.target).toBe('river')
+    expect(w.lake![0]!.target).toBe('river')
   })
 
   it('每条出口:目标场景存在;对侧到达点可行走且不在对侧任何触发区内(防到达即回传)', () => {

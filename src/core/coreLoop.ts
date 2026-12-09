@@ -4,6 +4,10 @@ import { stepCatchBar } from './catchBar'
 import { FISH } from './fishCatalog'
 import { computePoolWeights } from './fishPool'
 import { stepFish } from './fishMotion'
+// 移动积分器(票 #70,spec §2.1/§2.4 预制缝):单帧位移 + 朝向推导抽为纯函数,
+// 核心循环与联机侧(房主本人/客人本地/房主侧客人)复用同一积分;
+// 碰撞来源仍走注入缝(本类字段),积分器本身不持状态。
+import { integrateMovement, PLAYER_HALF_H, PLAYER_HALF_W, type WorldCollisionSource } from './movement'
 import { rollQuality, sessionQualityRng } from './quality'
 import type { Rng } from './rng'
 import { DEFAULT_AREA, waterAreaOf } from './waterAreas'
@@ -25,26 +29,6 @@ export interface UpdateInput {
   /** 移动方向分量(已斜向归一,|v| ≤ 1;速度 = TUNE.move.speed 世界像素/秒) */
   moveX: number
   moveY: number
-}
-
-/** 角色脚部碰撞盒半尺寸(像素;spec §1.3:碰撞盒 < 1 tile) */
-export const PLAYER_HALF_W = 5
-export const PLAYER_HALF_H = 3
-
-/** 判定「在移动」的每帧最小位移(逻辑像素;与渲染侧行走判定同阈) */
-const MOVE_EPS = 0.1
-
-/**
- * 世界碰撞来源(票 #34 注入缝):移动阻挡与边界钳制的参数来源。
- * 核心不 import 地图/渲染,只消费「这个脚部盒是否被挡」的谓词输出
- * (图 #25 纪律:核心循环只允许参数来源参数化级扩展)。
- */
-export interface WorldCollisionSource {
-  /** 世界像素尺寸(边界钳制) */
-  readonly widthPx: number
-  readonly heightPx: number
-  /** 脚部碰撞盒(中心 cx,cy,半宽 halfW,半高 halfH)是否与不可走区域(水 tile/大件)重叠 */
-  blockedBox(cx: number, cy: number, halfW: number, halfH: number): boolean
 }
 
 /** 缺省世界:单屏 480×270、无 tile 碰撞(未注入时核心自洽可测;组合根注入真实地图) */
@@ -424,30 +408,16 @@ export class CoreLoop {
   }
 
   /**
-   * 世界像素移动(票 #34 位置模型迁移,有意规格变更:归一化 0.5 屏高/秒 ≈ 135px/s
-   * → 70 px/s):速度来自 TUNE.move.speed,输入已斜向归一,合速度恒定;
-   * 先钳到地图边界(脚部盒内缩),再 X/Y 轴分离尝试——被挡的轴整步取消
-   * (try/cancel:停在墙沿一个步长 ≤ 70/60 ≈ 1.2px 之内,可沿墙滑行,
-   * 单帧步长远小于 tile 边长,无穿墙);碰撞查询走注入来源,核心不感知地图。
+   * 世界像素移动(票 #34 位置模型迁移,票 #70 抽纯函数):单帧积分单源在
+   * `movement.integrateMovement`(边界钳制 + 轴分离 try/cancel + 朝向主轴推导),
+   * 本类只持状态——位置/朝向写入此处,碰撞阻挡来自注入的世界来源。
+   * 联机侧三处(房主本人/客人本地/房主侧客人)复用同一积分,spec §2.4。
    */
   private movePlayer(dt: number, moveX: number, moveY: number): void {
-    const w = this.world
-    const nx = this.px + moveX * TUNE.move.speed * dt
-    const ny = this.py + moveY * TUNE.move.speed * dt
-    const cx = Math.max(PLAYER_HALF_W, Math.min(w.widthPx - PLAYER_HALF_W, nx))
-    const cy = Math.max(PLAYER_HALF_H, Math.min(w.heightPx - PLAYER_HALF_H, ny))
-    const prevX = this.px
-    const prevY = this.py
-    if (!w.blockedBox(cx, this.py, PLAYER_HALF_W, PLAYER_HALF_H)) this.px = cx
-    if (!w.blockedBox(this.px, cy, PLAYER_HALF_W, PLAYER_HALF_H)) this.py = cy
-    // 朝向 = 本帧实际位移的主轴方向(票 #35):被挡轴整步取消 → 沿墙滑动时
-    // 自然转向滑行方向;静止(位移 < MOVE_EPS)保持原朝向。判定阈值与渲染侧
-    // 行走贴图的原推导一致(渲染侧改读此状态,不再自行推导)。
-    const ex = this.px - prevX
-    const ey = this.py - prevY
-    if (Math.hypot(ex, ey) > MOVE_EPS) {
-      this.facing = Math.abs(ex) >= Math.abs(ey) ? (ex > 0 ? 'right' : 'left') : ey > 0 ? 'down' : 'up'
-    }
+    const next = integrateMovement({ px: this.px, py: this.py, facing: this.facing }, { dt, moveX, moveY }, this.world)
+    this.px = next.px
+    this.py = next.py
+    this.facing = next.facing
   }
 
   private cast(): void {

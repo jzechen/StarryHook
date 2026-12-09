@@ -44,7 +44,7 @@ describe('视口信箱 fit(接缝:纯函数)', () => {
   it('降级红线:任意奇形怪状的窗口,倍数恒为 >=1 的整数(永不拉伸)', () => {
     for (const [w, h] of [
       [0, 0], [7, 13], [100, 1000], [3000, 300], [639, 359], [479, 269], [1440, 899], [240, 135],
-    ]) {
+    ] as const) {
       const fit = computeViewportFit(w, h, LOGICAL_WIDTH, LOGICAL_HEIGHT)
       expect(Number.isInteger(fit.scale)).toBe(true)
       expect(fit.scale).toBeGreaterThanOrEqual(1)

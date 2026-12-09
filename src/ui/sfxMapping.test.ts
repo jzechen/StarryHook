@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bgmForScene, sfxForEvent } from './sfxMapping'
+import { bgmForScene, phaseEdgeSfx, sfxForEvent } from './sfxMapping'
 
 /**
  * public/sfx 目录实际入库的音效文件标识(手写镜像;素材增删时同步维护,
@@ -85,6 +85,27 @@ describe('bgmForScene(接缝:场景 → BGM 轨映射)', () => {
     for (const scene of ['village', 'river', 'lake'] as const) {
       const id = bgmForScene(scene)
       expect(BGM_FILES_ON_DISK, `场景 ${scene} 的 BGM 文件 ${id}.ogg 未入库`).toContain(id)
+    }
+  })
+})
+
+describe('phaseEdgeSfx(接缝:垂钓相边沿 → 音效事件,review 修复:边沿源可切)', () => {
+  it('四个结算/入水/咬钩沿逐一映射(cast-splash/bite/catch/escape)', () => {
+    expect(phaseEdgeSfx('charging', 'waiting')).toBe('cast-splash')
+    expect(phaseEdgeSfx('waiting', 'bite')).toBe('bite')
+    expect(phaseEdgeSfx('bite', 'caught')).toBe('catch')
+    expect(phaseEdgeSfx('minigame', 'escaped')).toBe('escape')
+  })
+
+  it('idle/charging/minigame 三相位无边沿音效(不查表)', () => {
+    expect(phaseEdgeSfx('waiting', 'idle')).toBeNull()
+    expect(phaseEdgeSfx('idle', 'charging')).toBeNull()
+    expect(phaseEdgeSfx('bite', 'minigame')).toBeNull()
+  })
+
+  it('同相位(非边沿)返回 null:每帧调用的稳态零音效', () => {
+    for (const phase of ['idle', 'charging', 'waiting', 'bite', 'minigame', 'caught', 'escaped'] as const) {
+      expect(phaseEdgeSfx(phase, phase)).toBeNull()
     }
   })
 })

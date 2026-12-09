@@ -2,10 +2,11 @@ import { Application, Container, Graphics, Sprite, Text, TilingSprite } from 'pi
 import { advanceWalkPhase, breathPose, castLeanPose, facingToward, shadowPose, walkBobOffset } from './characterMotion'
 import { computeCamera } from './camera'
 import { AREA_PALETTES } from './areaPalette'
+import { hueTint } from './hueTint'
 import { DEFAULT_AREA } from '../core/waterAreas'
 import { FISH } from '../core/fishCatalog'
-import type { CoreLoop } from '../core/coreLoop'
-import type { Facing, LoopPhase, WaterAreaId } from '../core/types'
+import type { CoreView } from '../core/coreView'
+import type { Facing, LoopPhase, MapId, WaterAreaId } from '../core/types'
 import { BASE_GROUND_GID, waterFillsBounds, type WorldMapData } from '../world/worldMap'
 import { waterAimPoint } from '../world/waterDistance'
 import type { WarpHint } from '../world/warpHint'
@@ -63,6 +64,14 @@ const BOBBER_FX = {
   biteDip: 4,
 }
 
+/**
+ * 漂位横向固定错开(票 #74,spec §4.2「同钓位演出」):房主 −8px、客人 +8px,
+ * 纯渲染层偏移——玩法零改动、无占用判定,同钓位双竿浮标不重叠;垂钓锁移动
+ * 保证锚点稳定。单人未设偏移(0)= 既有渲染逐位不变(缺省逐位一致纪律)。
+ */
+export const BOBBER_OFFSET_HOST = -8
+export const BOBBER_OFFSET_GUEST = 8
+
 /** 岸线泡沫贴片:贴在水 cell 的岸边一侧,phase 决定环流中的帧偏移 */
 interface FoamTile {
   sprite: Sprite
@@ -94,6 +103,23 @@ export interface InteractionPromptState {
  * 已开 = 开箱帧(空箱),未开 = 闭箱帧;跨会话恢复后首帧即空箱。
  */
 export type ChestOpenLookup = (chestId: string) => boolean
+
+/**
+ * 远端玩家渲染入参(票 #72,spec §2.4「双端同图互渲染、跨图不渲染」;
+ * 票 #73 双端共用:房主屏渲染客人 / 客人屏渲染房主)——对方角色渲染态
+ * (CoreView 同缝,票 #70)+ 外观色相。跨图裁决在导演层(自身 mapId 比对),
+ * 本层收到即渲染:同图才传、跨图传 null。
+ */
+export interface RemoteGuestRender {
+  /** 对方最新位置流所属场景(导演裁决用;本层只读 px/py/facing) */
+  mapId: MapId
+  /** 外观色相(0..359;hueTint 上色,变化才重设 tint);null = 无外观(房主,原色不 tint) */
+  hue: number | null
+  /** 对方漂位横向偏移(票 #74,spec §4.2:房主 −8 / 客人 +8,纯渲染层错开) */
+  bobberOffset: number
+  /** 对方渲染态(房主屏 = 客人竿网络位置覆盖后的本帧值;客人屏 = RemoteMirror 插值视图) */
+  view: CoreView
+}
 
 /** 场景内一只宝箱:物件层条目派生的静态精灵(位置不随帧变,贴图随已开态切换) */
 interface ChestSprite {
@@ -131,6 +157,7 @@ export class WorldScene {
   private chestSprites: ChestSprite[] = []
   /** 静态农夫(票 #36 摊位场景件):立于摊板之后的摊主立绘 */
   private farmer: Sprite
+  /** 涟漪与鱼线(世界层):远端段与本机段共用同一 Graphics(先后各画各段) */
   private ripples = new Graphics()
   private line = new Graphics()
   private chargeBar = new Graphics()
@@ -138,7 +165,34 @@ export class WorldScene {
   /** 脚下影子(票 #49):贴地椭圆,随 bob 微缩淡;画在角色精灵之下 */
   private shadow = new Graphics()
   private playerSprite: Sprite
+  /** 客人角色(票 #72):同构 player 容器,外观色相 tint 区分;跨图隐藏 */
+  private guestPlayer = new Container()
+  private guestShadow = new Graphics()
+  private guestSprite: Sprite
+  /** 最近一次应用的对方外观色相(变化才重设 tint;null = 原色) */
+  private guestHue: number | null | undefined = undefined
+  /** 客人行走相位(按网络位置位移推进,与本人同源 characterMotion) */
+  private guestWalkPhase = 0
+  private guestPrevX = -1
+  private guestPrevY = -1
   private bobberSprite = new Container()
+  /** 本机漂位横向偏移(spec §4.2:房主 −8 / 客人 +8;单人 0,随会话建立/拆除设置) */
+  private ownBobberOffset = 0
+  /** 远端垂钓演出件(票 #74):与本人同构的一套(浮标/「!」/蓄力条/小游戏面板/水花) */
+  private remoteBobberSprite = new Container()
+  private remoteBang: Text
+  private remoteChargeBar = new Graphics()
+  private remoteTrack = new Graphics()
+  private remoteMgBar = new Graphics()
+  private remoteMgFishSprite: Sprite
+  private remoteMgProgress = new Graphics()
+  private remoteSplash = new SplashLayer()
+  /** 远端垂钓演出动画状态(独立于本人:相位沿/抛竿飞行/咬钩脉冲/持竿朝向) */
+  private remotePrevPhase: LoopPhase = 'idle'
+  private remoteCastT = 1
+  private remoteBiteT = 0
+  private remoteRodFacing: Facing | null = null
+  private remoteCaughtEdge = false
   /** 钓上宝箱图标(票 #56):等待/咬钩期挂浮标旁(world 层);显隐由组合根按追踪器供给 */
   private fishingChestSprite = new Sprite()
   private bang: Text
@@ -268,10 +322,44 @@ export class WorldScene {
     })
     this.bang.anchor.set(0.5)
     this.bang.visible = false
+    // label 供场景树测试定位(沿 player-body 等先例)
+    this.ripples.label = 'ripples'
+    this.line.label = 'line'
 
     const bobber = new Sprite(textures.bobber)
     bobber.anchor.set(0.5)
     this.bobberSprite.addChild(bobber)
+    this.bobberSprite.label = 'bobber'
+
+    // 远端垂钓演出件(票 #74):与本人同构,挂层序对齐本人件之后(浮标/水花
+    // 在 world 层,小游戏面板在覆盖 ui 层);初始全隐,随 update 的远端供给显隐
+    const remoteBobber = new Sprite(textures.bobber)
+    remoteBobber.anchor.set(0.5)
+    this.remoteBobberSprite.addChild(remoteBobber)
+    this.remoteBobberSprite.label = 'remote-bobber'
+    this.remoteBobberSprite.visible = false
+    this.remoteBang = new Text({
+      text: '!',
+      style: {
+        fontFamily: 'sans-serif',
+        fontSize: 22,
+        fontWeight: '900',
+        fill: 0xffd23f,
+        stroke: { color: 0x5a3e00, width: 3 },
+      },
+    })
+    this.remoteBang.anchor.set(0.5)
+    this.remoteBang.visible = false
+    this.remoteBang.label = 'remote-bang'
+    this.remoteChargeBar.label = 'remote-charge-bar'
+    this.remoteTrack.label = 'remote-mg-track'
+    this.remoteMgBar.label = 'remote-mg-bar'
+    this.remoteMgFishSprite = new Sprite(textures.fishFrames[FISH[0]!.id]![0]!)
+    this.remoteMgFishSprite.anchor.set(0.5)
+    this.remoteMgFishSprite.visible = false
+    this.remoteMgFishSprite.label = 'remote-mg-fish'
+    this.remoteMgProgress.label = 'remote-mg-progress'
+    this.remoteSplash.container.label = 'remote-splash'
 
     // 钓上宝箱(票 #56):图标复用既有宝箱闭箱帧(零新素材)——等待/咬钩期挂
     // 浮标旁(world 层),小游戏期入轨道跟鱼(ui 层);两态显隐由组合根按
@@ -303,6 +391,18 @@ export class WorldScene {
     this.shadow.position.set(0, PLAYER_FOOT_OFFSET)
     this.player.addChild(this.shadow, this.playerSprite)
 
+    // 客人角色(票 #72):与本人同构(影子 + 精灵,脚底锚点),初始隐藏——
+    // 显隐与位置随 update 的远端供给;外观色相 tint 区分双端(本人原色)
+    this.guestSprite = new Sprite(textures.playerFrames.down[0]!)
+    this.guestSprite.anchor.set(0.5, 1)
+    this.guestSprite.position.set(0, PLAYER_FOOT_OFFSET)
+    this.guestSprite.label = 'guest-body'
+    this.guestShadow.label = 'guest-shadow'
+    this.guestShadow.position.set(0, PLAYER_FOOT_OFFSET)
+    this.guestPlayer.label = 'guest-player'
+    this.guestPlayer.visible = false
+    this.guestPlayer.addChild(this.guestShadow, this.guestSprite)
+
     app.stage.addChild(this.world, this.ui)
     this.world.addChild(
       this.groundTiling,
@@ -316,14 +416,29 @@ export class WorldScene {
       this.line,
       this.chargeBar,
       this.player,
+      this.guestPlayer,
       this.bobberSprite,
+      this.remoteBobberSprite,
+      this.remoteBang,
+      this.remoteChargeBar,
       this.fishingChestSprite,
       this.bang,
       this.splash.container,
+      this.remoteSplash.container,
       this.prompt.container,
       this.warpPrompt.container,
     )
-    this.ui.addChild(this.track, this.mgBar, this.mgFishSprite, this.mgChestSprite, this.mgProgress)
+    this.ui.addChild(
+      this.track,
+      this.mgBar,
+      this.mgFishSprite,
+      this.mgChestSprite,
+      this.mgProgress,
+      this.remoteTrack,
+      this.remoteMgBar,
+      this.remoteMgFishSprite,
+      this.remoteMgProgress,
+    )
 
     // 首帧前先落默认水域色调(此后随 core.area 变化在 update 里切换)
     this.applyAreaPalette(DEFAULT_AREA)
@@ -333,6 +448,14 @@ export class WorldScene {
   destroy(): void {
     this.world.destroy({ children: true })
     this.ui.destroy({ children: true })
+  }
+
+  /**
+   * 本机漂位横向偏移(票 #74,spec §4.2):随会话建立/拆除由导演设置并转发
+   * (换图重建场景后由导演重放,见 worldDirector.setBobberOffset)。
+   */
+  setBobberOffset(px: number): void {
+    this.ownBobberOffset = px
   }
 
   /** 按水域 tint 背景/水面(票 #15 沿革);快照缺 area 按默认水域渲染,不因缺字段抛错 */
@@ -405,7 +528,12 @@ export class WorldScene {
   }
 
   update(
-    core: CoreLoop,
+    /**
+     * 玩家核心状态的结构化视图(票 #70,spec §2.4):场景只认 CoreView 接口,
+     * 不认 CoreLoop 本体——单人装配线传 CoreLoop 实例(结构化匹配),
+     * 联机客人侧传 RemoteMirror(快照镜像,实现同接口)即可插同一套渲染代码。
+     */
+    core: CoreView,
     t: number,
     dt: number,
     prompt?: InteractionPromptState | null,
@@ -415,6 +543,11 @@ export class WorldScene {
      * 等待/咬钩期挂浮标旁、小游戏期入轨道跟鱼;false/缺省 = 本竿无宝箱。
      */
     chestActive?: boolean,
+    /**
+     * 远端客人渲染入参(票 #72):客人同图时由导演传入,跨图/无客人传 null。
+     * 客人角色随网络位置渲染(外观色相 tint),跨图不渲染由导演裁决。
+     */
+    remote?: RemoteGuestRender | null,
   ): void {
     const W = this.app.screen.width
     const H = this.app.screen.height
@@ -428,14 +561,17 @@ export class WorldScene {
     this.ui.position.set(shake.x, shake.y)
 
     // 浮标落点(世界像素;钳在水域内):抛竿点向水域中心,远近由蓄力决定。
-    // 提到阶段切换之前计算——抛竿沿的「朝水朝向」要用同一落点(票 #49)
+    // 提到阶段切换之前计算——抛竿沿的「朝水朝向」要用同一落点(票 #49)。
+    // 漂位横向偏移(票 #74,spec §4.2):本机玩家固定错开(房主 −8/客人 +8),
+    // 纯渲染层偏移,单人 0 = 既有渲染逐位不变。
     const wr = this.map.waterRectPx
     const ox = core.castX
     const oy = core.castY
     const cx = wr.x + wr.width / 2
     const cy = wr.y + wr.height / 2
     const k = 0.3 + 0.5 * core.bobberDist
-    const tx = Math.max(wr.x + BOBBER_INSET, Math.min(wr.x + wr.width - BOBBER_INSET, ox + (cx - ox) * k))
+    const tx =
+      Math.max(wr.x + BOBBER_INSET, Math.min(wr.x + wr.width - BOBBER_INSET, ox + (cx - ox) * k)) + this.ownBobberOffset
     const ty = Math.max(wr.y + BOBBER_INSET, Math.min(wr.y + wr.height - BOBBER_INSET, oy + (cy - oy) * k))
 
     // 阶段切换检测(渲染侧动画计时)+ juice 触发沿(票 #43):shake 仅
@@ -533,6 +669,213 @@ export class WorldScene {
       .ellipse(0, 0, sp.rx, sp.ry)
       .fill({ color: 0x0b1f12, alpha: sp.alpha })
 
+    // —— 远端垂钓演出(票 #74,spec §4.2「垂钓演出双端同图」):与本人同构的
+    // 一套演出件,全部由远端竿渲染态(remote.view,CoreView 同缝)驱动——角色
+    // 姿态(票 #72)/鱼漂/鱼线/涟漪/咬钩「!」/蓄力条/小游戏面板/捕获水花。
+    // 漂位按玩家横向固定错开(remote.bobberOffset,房主 −8/客人 +8,纯渲染层
+    // 偏移);小游戏面板镜像到屏幕左侧(自己的在右,双方同开不重叠)。跨图
+    // (导演裁决为 null)/无客人 = 全套隐藏;重现首帧不推行走相位(防瞬移伪影)。
+    // 鱼线/涟漪是远端段与本机段**共用**的 Graphics:逐帧 clear 每帧一次且必须
+    // 先于远端块(review 修复)——此前 clear 在本机段,同帧稍后执行,会把远端
+    // 段刚画下的笔画抹掉(仅远端垂钓时帧末两画布恒为空,鱼线/涟漪永不可见);
+    // 提前后远端段先画、本机段后画,两段笔画共存,单人路径逐位不变。
+    this.line.clear()
+    this.ripples.clear()
+    if (remote) {
+      const rv = remote.view
+      // 远端浮标落点(世界像素;同款水域钳制 + 该玩家的横向错开偏移)
+      const rwr = this.map.waterRectPx
+      const rox = rv.castX
+      const roy = rv.castY
+      const rcx = rwr.x + rwr.width / 2
+      const rcy = rwr.y + rwr.height / 2
+      const rk = 0.3 + 0.5 * rv.bobberDist
+      const rtx =
+        Math.max(rwr.x + BOBBER_INSET, Math.min(rwr.x + rwr.width - BOBBER_INSET, rox + (rcx - rox) * rk)) +
+        remote.bobberOffset
+      const rty = Math.max(rwr.y + BOBBER_INSET, Math.min(rwr.y + rwr.height - BOBBER_INSET, roy + (rcy - roy) * rk))
+
+      // 阶段切换沿(远端独立的动画计时,与本人同款):waiting→抛竿飞行归零、
+      // bite→「!」脉冲归零、charging→朝最近水面、waiting→朝浮标落点、idle→释放
+      if (rv.phase !== this.remotePrevPhase) {
+        if (rv.phase === 'waiting') this.remoteCastT = 0
+        if (rv.phase === 'bite') this.remoteBiteT = 0
+        if (rv.phase === 'charging') {
+          const aim = waterAimPoint(this.map, rv.px, rv.py)
+          const aimFacing = aim ? facingToward(aim.x - rv.px, aim.y - rv.py) : null
+          if (aimFacing) this.remoteRodFacing = aimFacing
+        }
+        if (rv.phase === 'waiting') {
+          const castFacing = facingToward(rtx - rv.px, rty - rv.py)
+          if (castFacing) this.remoteRodFacing = castFacing
+        }
+        if (rv.phase === 'idle') this.remoteRodFacing = null
+        this.remoteCaughtEdge = rv.phase === 'caught'
+        this.remotePrevPhase = rv.phase
+      } else {
+        this.remoteCaughtEdge = false
+      }
+      this.remoteCastT = Math.min(1, this.remoteCastT + dt / 0.22)
+      this.remoteBiteT += dt
+
+      // 角色姿态(票 #72 基础上接垂钓三态):行走 = bob;垂钓/结算 = 持竿定身
+      // (朝水朝向 + 抛竿前倾,与本人同款曲线),待机 = 呼吸
+      if (remote.hue !== this.guestHue) {
+        this.guestHue = remote.hue
+        // null = 无外观(房主):不 tint(原色 0xffffff);hue 变化才重设
+        this.guestSprite.tint = remote.hue === null ? 0xffffff : hueTint(remote.hue)
+      }
+      let guestMoved = 0
+      if (this.guestPrevX >= 0) guestMoved = Math.hypot(rv.px - this.guestPrevX, rv.py - this.guestPrevY)
+      this.guestPrevX = rv.px
+      this.guestPrevY = rv.py
+      this.guestWalkPhase = advanceWalkPhase(this.guestWalkPhase, guestMoved)
+      const guestWalking = this.guestWalkPhase > 0
+      const guestFrame = guestWalking ? Math.floor(this.guestWalkPhase) % PLAYER_FRAME_COUNT : 0
+      const guestFacing = this.remoteRodFacing ?? rv.facing
+      const guestPose = guestWalking
+        ? { dy: walkBobOffset(this.guestWalkPhase), scaleY: 1, rotation: 0 }
+        : rv.phase === 'idle'
+          ? breathPose(t)
+          : castLeanPose(this.remoteCastT, guestFacing)
+      this.guestSprite.texture = this.textures.playerFrames[guestFacing][guestFrame]!
+      this.guestSprite.position.y = PLAYER_FOOT_OFFSET + guestPose.dy
+      this.guestSprite.scale.set(1, guestPose.scaleY)
+      this.guestSprite.rotation = guestPose.rotation
+      this.guestPlayer.position.set(Math.round(rv.px), Math.round(rv.py))
+      this.guestPlayer.visible = true
+      const gsp = shadowPose(guestWalking ? -walkBobOffset(this.guestWalkPhase) : 0)
+      this.guestShadow
+        .clear()
+        .ellipse(0, 0, gsp.rx, gsp.ry)
+        .fill({ color: 0x0b1f12, alpha: gsp.alpha })
+
+      // 远端浮标(抛竿飞行/等待波伏/咬钩下沉,与本人同款参数)
+      const rShowBobber = rv.phase !== 'idle' && rv.phase !== 'charging'
+      let rbx = rtx
+      let rby = rty
+      if (this.remoteCastT < 1 && rShowBobber) {
+        const e = this.remoteCastT * (2 - this.remoteCastT)
+        const rsy = roy - BOBBER_FX.castStartLift
+        rbx = rox + (rtx - rox) * e
+        rby = rsy + (rty - rsy) * e - Math.sin(Math.PI * this.remoteCastT) * BOBBER_FX.castLift
+      }
+      if (rv.phase === 'waiting') rby += Math.sin(t * 2.4) * BOBBER_FX.idleBob
+      if (rv.phase === 'bite') rby += BOBBER_FX.biteDip + Math.sin(this.remoteBiteT * 30) * 4
+      this.remoteBobberSprite.visible = rShowBobber
+      if (rShowBobber) {
+        this.remoteBobberSprite.position.set(Math.round(rbx), Math.round(rby))
+        // 鱼线各连各漂(世界层,与本人线同画布,随相机滚动)
+        this.line
+          .moveTo(Math.round(rv.px), Math.round(rv.py) - 13)
+          .lineTo(Math.round(rbx), Math.round(rby) + BOBBER_FX.lineAnchorY)
+          .stroke({ width: 1, color: 0xe8f4f8, alpha: 0.55 })
+        // 涟漪(小游戏期不显,与本人同款口径)
+        if (rv.phase !== 'minigame') {
+          for (let i = 0; i < 3; i++) {
+            const p = (t * 0.55 + i / 3) % 1
+            const r = 3 + p * 18
+            this.ripples
+              .ellipse(Math.round(rbx), Math.round(rby), r, r * 0.42)
+              .stroke({ width: 1, color: 0x9fd8e8, alpha: 0.45 * (1 - p) })
+          }
+        }
+      }
+      // 远端咬钩「!」(锚在远端浮标上方,脉冲与本人同款)
+      this.remoteBang.visible = rv.phase === 'bite'
+      if (this.remoteBang.visible) {
+        const s = 1.2 + 0.25 * Math.max(0, 1 - this.remoteBiteT / 0.1)
+        this.remoteBang.scale.set(s)
+        this.remoteBang.position.set(Math.round(rbx), Math.round(rby) - 26)
+      }
+      // 远端蓄力条(世界层,随远端角色位;几何与本人同款)
+      const rppx = Math.round(rv.px)
+      const rppy = Math.round(rv.py)
+      this.remoteChargeBar.visible = true
+      this.remoteChargeBar.clear()
+      if (rv.phase === 'charging') {
+        const barX = rppx + 14
+        const barW = 8
+        const barH = 40
+        const barBottom = rppy - 12
+        this.remoteChargeBar.rect(barX, barBottom - barH, barW, barH).fill({ color: 0x0b1f12, alpha: 0.55 })
+        const fh = (barH - 2) * rv.power
+        const full = rv.power >= 1
+        const c = full ? 0x8ef07a : rv.power < 0.45 ? 0xe4573d : rv.power < 0.8 ? 0xf2c94c : 0x7bc95f
+        this.remoteChargeBar.roundRect(barX + 1.5, barBottom - 1 - fh, barW - 3, fh, 2).fill(c)
+        this.remoteChargeBar.rect(barX - 1, barBottom - barH - 2, barW + 2, 2).fill(0xeaf4f6)
+      }
+      // 远端小游戏面板(覆盖 ui 层,镜像到屏幕左侧:自己的在右,双方同开不重叠)
+      const rMgVisible = rv.phase === 'minigame'
+      this.remoteTrack.visible = rMgVisible
+      this.remoteMgBar.visible = rMgVisible
+      this.remoteMgFishSprite.visible = rMgVisible
+      this.remoteMgProgress.visible = rMgVisible
+      if (rMgVisible && rv.mg && rv.fish) {
+        const mg = rv.mg
+        const trackW = 26
+        const trackH = Math.min(H * 0.72, 460)
+        const trackX = 40 - trackW
+        const trackY = (H - trackH) / 2
+        this.remoteTrack
+          .clear()
+          .roundRect(trackX, trackY, trackW, trackH, 6)
+          .fill({ color: 0x0c2f3f, alpha: 0.88 })
+          .stroke({ width: 1.5, color: 0x9fd8e8, alpha: 0.5 })
+        const innerX = trackX + 3
+        const innerY = trackY + 3
+        const innerW = trackW - 6
+        const innerH = trackH - 6
+        const bar = rv.rodParams
+        const barPixH = bar.height * innerH
+        const barTop = innerY + innerH - (mg.barY + bar.height) * innerH
+        this.remoteMgBar.clear().roundRect(innerX, barTop, innerW, barPixH, 2).fill({ color: 0x6ee06e, alpha: 0.85 })
+        // 鱼种 id 恒在图集目录(FISH 行序契约,生成管线契约测试钉定)
+        const fishFrames = this.textures.fishFrames[rv.fish.id]!
+        this.remoteMgFishSprite.texture = fishFrames[Math.floor(t / FISH_FRAME_PERIOD) % FISH_FRAME_COUNT]!
+        this.remoteMgFishSprite.position.set(trackX + trackW / 2, innerY + innerH - mg.fishY * innerH)
+        // 进度条(镜像:本机在轨道左,远端在轨道右——都朝屏幕中心)
+        const pgX = trackX + trackW + 5
+        const pgW = 5
+        const fillH = Math.max(1, mg.progress * innerH)
+        const pc = mg.progress > 0.5 ? 0x6ee06e : mg.progress > 0.25 ? 0xf2c94c : 0xe4573d
+        this.remoteMgProgress
+          .clear()
+          .roundRect(pgX, innerY, pgW, innerH, 2)
+          .fill({ color: 0x0c2f3f, alpha: 0.7 })
+          .roundRect(pgX, innerY + innerH - fillH, pgW, fillH, 2)
+          .fill(pc)
+        if (shimmerActive(mg.progress)) {
+          const band = shimmerBand(t)
+          const bandPixH = Math.max(1, band.height * innerH)
+          const fillTop = innerY + innerH - fillH
+          const bandBottom = innerY + innerH - band.pos * fillH
+          const bandTop = Math.max(fillTop, bandBottom - bandPixH)
+          if (bandBottom > bandTop) {
+            this.remoteMgProgress.roundRect(pgX, bandTop, pgW, bandBottom - bandTop, 2).fill({ color: 0xd6ffe8, alpha: 0.5 })
+          }
+        }
+      }
+      // 远端捕获水花(捕获沿在远端浮标处起一蓬;与本人同款粒子池)
+      if (this.remoteCaughtEdge) this.remoteSplash.spawn(rtx, rty)
+    } else {
+      this.guestPlayer.visible = false
+      this.guestPrevX = -1
+      this.guestWalkPhase = 0
+      this.remotePrevPhase = 'idle'
+      this.remoteCastT = 1
+      this.remoteRodFacing = null
+      this.remoteBobberSprite.visible = false
+      this.remoteBang.visible = false
+      this.remoteChargeBar.visible = false
+      this.remoteTrack.visible = false
+      this.remoteMgBar.visible = false
+      this.remoteMgFishSprite.visible = false
+      this.remoteMgProgress.visible = false
+    }
+    // 捕获水花推进(远端独立粒子池,摘除后余粒自然走完寿命)
+    this.remoteSplash.update(dt)
+
     const showBobber = core.phase !== 'idle' && core.phase !== 'charging'
     let bx = tx
     let by = ty
@@ -562,8 +905,7 @@ export class WorldScene {
     if (caughtEdge) this.splash.spawn(tx, ty)
     this.splash.update(dt)
 
-    // 鱼线(世界层,随相机滚动)
-    this.line.clear()
+    // 鱼线(世界层,随相机滚动;clear 已在帧首远端块之前做过——共享画布两段共存)
     if (showBobber) {
       this.line
         .moveTo(Math.round(core.px), Math.round(core.py) - 13)
@@ -571,8 +913,7 @@ export class WorldScene {
         .stroke({ width: 1, color: 0xe8f4f8, alpha: 0.55 })
     }
 
-    // 涟漪
-    this.ripples.clear()
+    // 涟漪(clear 同上,帧首一次)
     if (showBobber && core.phase !== 'minigame') {
       for (let i = 0; i < 3; i++) {
         const p = (t * 0.55 + i / 3) % 1
@@ -657,7 +998,7 @@ export class WorldScene {
       this.mgBar.clear().roundRect(innerX, barTop, innerW, barPixH, 2).fill({ color: 0x6ee06e, alpha: 0.85 })
 
       // 鱼精灵:按场上鱼种取贴图(票 #53 行序契约从鱼形改鱼种),2 帧按周期交替(挣扎摆尾);配色来自贴图本身
-      const fishFrames = this.textures.fishFrames[core.fish.id]
+      const fishFrames = this.textures.fishFrames[core.fish.id]!
       this.mgFishSprite.texture = fishFrames[Math.floor(t / FISH_FRAME_PERIOD) % FISH_FRAME_COUNT]!
       this.mgFishSprite.position.set(trackX + trackW / 2, innerY + innerH - mg.fishY * innerH)
 

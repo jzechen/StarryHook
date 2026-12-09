@@ -1,13 +1,14 @@
 import { Application, Container, Graphics } from 'pixi.js'
-import { PLAYER_HALF_H, PLAYER_HALF_W, type CoreLoop } from '../core/coreLoop'
+import type { CoreMapBinding, CoreView } from '../core/coreView'
 import type { KvStorage } from '../core/kvSnapshot'
+import { PLAYER_HALF_H, PLAYER_HALF_W } from '../core/movement'
 import { PlayerPositionStore, type PlayerPositionSnapshot } from '../core/playerPosition'
 import type { MapId } from '../core/types'
 import { deriveWaterArea, isKnownMapId, SCENE_NAMES, WORLD_MAPS } from '../world/maps'
 import { warpAt, type WarpZone } from '../world/warps'
 import { blockedBox, worldCollisionSource } from '../world/worldMap'
 import type { WarpHint } from '../world/warpHint'
-import type { InteractionPromptState } from './worldScene'
+import type { InteractionPromptState, RemoteGuestRender } from './worldScene'
 import type { SceneTextures } from './textures'
 import { SceneBanner } from './sceneBanner'
 import { SceneTransition } from './sceneTransition'
@@ -30,7 +31,14 @@ import { WorldScene } from './worldScene'
 export interface WorldDirectorDeps {
   app: Application
   textures: SceneTextures
-  core: CoreLoop
+  /**
+   * 玩家核心状态(票 #70,spec §2.4 结构化视图 + 世界绑定面):导演只认
+   * CoreView & CoreMapBinding 接口,不认 CoreLoop 本体——单人装配线传
+   * CoreLoop 实例(结构化匹配:视图供渲染/出口检测/存档读数,绑定面供
+   * 开机恢复与换图落位注入);联机客人侧 = 本地移动层绑定世界 + RemoteMirror
+   * 只读视图(镜像不实现绑定面,不进本缝)。
+   */
+  core: CoreView & CoreMapBinding
   /** KvStorage(组合根的 localStorage 适配器;快照键见 playerPosition.ts) */
   storage: KvStorage
   /** 宝箱已开态查询(票 #41,组合根注入;场景按 id 切换闭箱/空箱外观) */
@@ -50,7 +58,7 @@ const POSITION_SAVE_INTERVAL = 0.25
 const FADE_COLOR = 0x000000
 
 export class WorldDirector {
-  private readonly core: CoreLoop
+  private readonly core: CoreView & CoreMapBinding
   private readonly textures: SceneTextures
   private readonly app: Application
   private readonly chestIsOpen: (chestId: string) => boolean
@@ -64,6 +72,10 @@ export class WorldDirector {
   private mapIdValue: MapId
   private saveTimer = 0
   private lastSaved: PlayerPositionSnapshot | null = null
+  /** 落盘门禁总开关(票 #72:客人会话零落盘,spec §3.2「外观偏好除外」) */
+  private persistEnabled = true
+  /** 本机漂位横向偏移(票 #74,spec §4.2):换图重建场景后按此重放 */
+  private ownBobberOffset = 0
   /** 常驻世界之上的屏空间容器(登记序 = 层序;applyWarp 重建场景后按序复位) */
   private readonly pinned: Container[] = []
 
@@ -137,6 +149,17 @@ export class WorldDirector {
     warpPrompt?: WarpHint | null,
     /** 钓上宝箱是否已现身(票 #56,组合根按渲染层追踪器透传给场景) */
     chestActive?: boolean,
+    /**
+     * 远端客人渲染入参(票 #72,spec §2.4「双端同图互渲染、跨图不渲染」):
+     * 跨图裁决在此——客人 mapId 与当前场景一致才传入场景,否则按 null 隐藏。
+     */
+    remote?: RemoteGuestRender | null,
+    /**
+     * 本机玩家的渲染视图覆盖(票 #74,spec §2.1):单人/房主缺省 = 核心本体;
+     * 客人会话中 = 本地移动 + 镜像竿相的组合视图(GuestRodMirror.ownView)——
+     * 场景只认 CoreView,垂钓演出面随组合视图走,角色位置仍本地权威。
+     */
+    ownView?: CoreView,
   ): void {
     const action = this.transition.update(dt)
     if (action === 'switch' && this.transition.warp) this.applyWarp(this.transition.warp)
@@ -162,7 +185,20 @@ export class WorldDirector {
     this.trySave(dt)
     // 出口接近浮签(票 #46):过场中强制隐藏(组合根 gating 之外的导演侧
     // 双保险——过场是本层的职责,门禁在本层收口)
-    this.scene.update(this.core, t, dt, promptState, this.transition.locked ? null : warpPrompt, chestActive)
+    // 远端客人(票 #72):跨图不渲染——mapId 比对单点在导演,场景只认同图供给
+    const guestInView = remote && remote.mapId === this.mapIdValue ? remote : null
+    // 本机视图覆盖(票 #74):客人屏传组合视图,其余传核心本体(缺省)
+    this.scene.update(ownView ?? this.core, t, dt, promptState, this.transition.locked ? null : warpPrompt, chestActive, guestInView)
+  }
+
+  /**
+   * 本机漂位横向偏移(票 #74,spec §4.2「漂位按玩家横向固定错开」):随会话
+   * 建立/拆除由组合根设置;换图重建场景(过场/客人进场)后按登记值重放,
+   * 偏移不随场景重建丢失。单人未设置(0)= 既有渲染逐位不变。
+   */
+  setBobberOffset(px: number): void {
+    this.ownBobberOffset = px
+    this.scene.setBobberOffset(px)
   }
 
   /**
@@ -186,6 +222,8 @@ export class WorldDirector {
     // 朝向保持行进方向:core.facing 不动(spec §1.4)
     this.core.setWater(deriveWaterArea(warp.target, warp.tx, warp.ty))
     this.scene = new WorldScene(this.app, this.textures, next, this.chestIsOpen)
+    // 漂位横向偏移随场景重建重放(票 #74:登记值不因换图丢失)
+    this.scene.setBobberOffset(this.ownBobberOffset)
     this.app.stage.addChild(this.overlay) // 新场景压顶后,遮罩重新置顶
     // 常驻顶层容器(演出层)随之复位:新场景树也追加在它们之上,仅遮罩复位不够
     for (const container of this.pinned) this.app.stage.addChild(container)
@@ -194,10 +232,44 @@ export class WorldDirector {
     this.saveTimer = POSITION_SAVE_INTERVAL
   }
 
+  /**
+   * 客人进场(票 #72,spec §2.4 加入流程):直落村舍出生点(恒定、必可行走),
+   * 无过场演出——加入沿世界直接就位;若正处过场中,先撤销过场再落位(既定
+   * 换图不再发生)。客人会话零落盘(spec §3.2):位置快照不读不写,退场恢复。
+   */
+  enterGuestSession(): void {
+    this.persistEnabled = false
+    this.transition.abort()
+    const spawn = WORLD_MAPS.village.spawn
+    if (this.mapIdValue !== 'village') {
+      this.scene.destroy()
+      this.mapIdValue = 'village'
+      this.scene = new WorldScene(this.app, this.textures, WORLD_MAPS.village, this.chestIsOpen)
+      // 漂位横向偏移随场景重建重放(票 #74)
+      this.scene.setBobberOffset(this.ownBobberOffset)
+      this.app.stage.addChild(this.overlay)
+      for (const container of this.pinned) this.app.stage.addChild(container)
+      // 直落 = 入图:场景横幅与 BGM 起播沿同点通知(与过场 arrived 同缝)
+      this.sceneBanner.begin(SCENE_NAMES.village)
+      this.onSceneEntered('village')
+    }
+    this.core.setWorldCollision(worldCollisionSource(WORLD_MAPS.village))
+    this.core.px = spawn.x
+    this.core.py = spawn.y
+    this.core.facing = 'down'
+    this.core.setWater(deriveWaterArea('village', spawn.x, spawn.y))
+  }
+
+  /** 客人退场(本票基本形态:恢复落盘;断开屏与离场演出归票 #77) */
+  exitGuestSession(): void {
+    this.persistEnabled = true
+  }
+
   /** 空闲存档门禁:仅 idle 落盘(垂钓/过场中零写入);内容不变不重写 */
   private trySave(dt: number): void {
     if (this.transition.locked) return
     if (this.core.phase !== 'idle') return
+    if (!this.persistEnabled) return
     this.saveTimer += dt
     if (this.saveTimer < POSITION_SAVE_INTERVAL) return
     this.saveTimer = 0

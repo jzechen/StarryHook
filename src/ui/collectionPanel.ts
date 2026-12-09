@@ -1,8 +1,8 @@
-import type { CollectionStore } from '../core/collection'
-import type { CoreLoop } from '../core/coreLoop'
+import type { LoopPhase } from '../core/types'
 import { FISH } from '../core/fishCatalog'
 import type { BehaviorType } from '../core/types'
 import { fishSpriteOffsetY } from '../render/fishAtlas'
+import type { CollectionView } from './economyViews'
 import { habitatLabel } from './collectionPanelHabitat'
 import { collectionPanelAllowed } from './collectionPanelPolicy'
 import { sortFishByDifficulty } from './collectionPanelOrder'
@@ -46,7 +46,7 @@ export class CollectionPanel {
   private allowed = true
 
   constructor(
-    private collection: CollectionStore,
+    private collection: CollectionView,
     // 面板互斥协调器:构造时自注册,打开时经它收起其余面板(商店/模式),
     // 组合根不再串互斥回调
     private exclusion?: PanelExclusion,
@@ -100,8 +100,8 @@ export class CollectionPanel {
   }
 
   /** 每帧调用:同步入口可用性、禁用阶段自动收起、打开时刷新进度与条目 */
-  update(core: CoreLoop): void {
-    this.allowed = collectionPanelAllowed(core.phase)
+  update(phaseSource: { phase: LoopPhase }): void {
+    this.allowed = collectionPanelAllowed(phaseSource.phase)
     this.entryBtn.disabled = !this.allowed
     if (this.open && !this.allowed) this.setOpen(false)
     if (this.open) this.refresh()

@@ -1,5 +1,6 @@
 import type { BackpackStore } from '../core/backpack'
 import type { FishQuality } from '../core/types'
+import type { IntentTransferOutcome } from '../net/intentExecutor'
 
 /**
  * 一次转移的物品(储物箱面板两栏共用;渔获带品质维、收藏品不带):
@@ -9,8 +10,9 @@ export type TransferItem =
   | { kind: 'fish'; fishId: string; quality: FishQuality }
   | { kind: 'collectible'; id: string }
 
-/** 一次转移的语义结果:ok = 已转移;empty = 源侧无此堆叠(空取,状态原样) */
-export type TransferOutcome = 'ok' | 'empty'
+/** 一次转移的语义结果:ok = 已转移;empty = 源侧无此堆叠(空取,状态原样)。
+ * 单源在执行器(票 #75:IntentTransferOutcome,并发后到者拿 empty 回执),此处为别名。 */
+export type TransferOutcome = IntentTransferOutcome
 
 /**
  * 储物箱转移接线(组合根注入缝的工厂,票 #40 spec §4.4):

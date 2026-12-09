@@ -113,12 +113,26 @@
       /* 倒计时(票 #24):限时挑战逐秒「1:23」,暖金与金币/得分同层;无限模式整元素隐藏 */
       #countdown { color: var(--ui-canvas-accent); }
       #countdown[hidden] { display: none; }
+      /* 对方区(票 #73,spec §4.1):顶栏文本流新员——色相小圆点 + 对方显示名 +
+         会话得分 + 尾部三态状态短签;单人整元素隐藏,对方跨场景(世界不渲染)
+         照常显示;写回沿顶栏 span 族哨兵先例(内容变化才写 DOM)。
+         圆点色 = 对方外观色相(OpponentZone 现算 hsl,与角色 hueTint 同源换算),
+         无外观(房主)回落画布面中性令牌;「上钩!」沿用 hint 的 urgent 脉冲 */
+      #opponent-zone { display: inline-flex; align-items: center; gap: 6px; }
+      #opponent-zone[hidden] { display: none; }
+      #opponent-dot {
+        width: 8px; height: 8px; border-radius: 50%;
+        background: var(--ui-canvas-text);
+      }
+      #topbar #opponent-score { font-size: 12px; color: var(--ui-canvas-accent); }
+      #opponent-status { opacity: .95; }
+      #opponent-status.urgent { color: var(--ui-canvas-accent); animation: pulse .35s ease-in-out infinite alternate; }
       /* 面板族公共壳(票 #42 统一,票 #48 素材化):五面板同一张木框九宫格
          (slice 8,边厚画进 2x = 16px)+ 米纸内里;九宫格边厚吃内容宽,
          面板宽度按 #47 几何清单逐面板重定(商店 276→336,其余同边厚补偿 +60)。
          标题条 = 内嵌木牌(panelInset_brown fill,见 .panel-head),不再通栏负外边距;
          border-image 不吃 border-radius,圆角由素材自带(radius 置 0) */
-      #mode-panel, #shop-panel, #backpack-panel, #storage-panel, #collection-panel, #order-panel {
+      #mode-panel, #shop-panel, #backpack-panel, #storage-panel, #collection-panel, #order-panel, #net-panel {
         pointer-events: auto; position: absolute; top: 60px; right: 16px;
         overflow: hidden;
         background: var(--ui-surface);
@@ -247,6 +261,92 @@
       }
       #order-feedback { margin-top: 8px; opacity: .95; }
       #order-feedback[hidden] { display: none; }
+      /* 联机面板(票 #71,spec §3.2–§3.3):壳走面板族公共选择器,无新令牌;
+         动作行沿 .mode-item 同族(素材面/两态自动生效);配对码 textarea 走行面
+         九宫格 + 等宽断行(码体量 ~1–2KB),复制钮短闪「已复制」作反馈 */
+      #net-panel { width: 304px; }
+      #net-panel[hidden] { display: none; }
+      #net-actions { margin-top: 10px; display: grid; gap: 6px; }
+      #net-wifi-hint { margin-top: 10px; opacity: .7; }
+      .net-step { margin-top: 10px; display: grid; gap: 6px; }
+      #net-panel textarea {
+        width: 100%; font: inherit; font-size: 12px; color: var(--ui-text);
+        background: transparent; resize: none;
+        word-break: break-all; line-height: 1.5;
+        border: 7px solid var(--ui-border-soft); border-image-source: var(--ui-img-row);
+        border-image-slice: 8 fill; border-radius: var(--ui-radius-row);
+      }
+      #net-connect-row { display: flex; align-items: center; gap: 8px; }
+      /* 外观选席(票 #72,spec §1.1):色相变体色板——色块即预览(swatch-hue 由
+         面板写入),选中态沿焦点环同款强调;客人偏好存设备本地键(guestAppearance) */
+      #net-appearance { margin-top: 10px; display: flex; align-items: center; gap: 10px; }
+      #net-appearance-swatches { display: flex; gap: 7px; }
+      #net-appearance button {
+        width: 18px; height: 18px; padding: 0; cursor: pointer;
+        border-radius: 50%; border: 2px solid var(--ui-border);
+        background: hsl(var(--swatch-hue) 65% 55%);
+      }
+      #net-appearance button.is-selected { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
+      /* 面板内动作钮沿行内小钮族(#48 米钮深字):.pill 的画布面字色(暖米白)
+         在米纸面板内里上不可读,故复制/连接/返回/结束联机换米钮 + 深字,
+         悬停换 pressed 源(与 .shop-item .shop-buy 同族) */
+      #net-panel .net-soft {
+        padding: 0 10px; min-height: 24px; white-space: nowrap;
+        color: var(--ui-text); background: transparent;
+        border-width: 5px; border-image-source: var(--ui-img-button-soft);
+      }
+      #net-panel .net-soft:hover:enabled { border-image-source: var(--ui-img-button-soft-pressed); }
+      #net-status { opacity: .9; }
+      #net-peer-line { margin-top: 2px; }
+      #net-end { margin-top: 10px; }
+      #net-error { margin-top: 8px; opacity: .95; }
+      #net-error[hidden] { display: none; }
+      /* 客人「离开房间」确认摘要(票 #77,spec §3.2 沿 #62):联机中态内的次级
+         块,列出将消失的物品(空包「无」占位);文案由面板按 netCopy 写入 */
+      #net-leave-box { margin-top: 10px; display: grid; gap: 6px; }
+      #net-leave-box[hidden] { display: none; }
+      #net-leave-lead { opacity: .9; }
+      #net-leave-hint { opacity: .7; }
+      #net-leave-row { display: flex; gap: 8px; margin-top: 2px; }
+      /* 客人断开屏(票 #77,spec §4.3 离场演出):全屏遮罩,#hud 内最后一位
+         (DOM 序即面板族之上);四件套文案由 DisconnectOverlay 写入,主按钮
+         「返回加入」回加入页(联机面板未联机态) */
+      #net-disconnect-overlay {
+        pointer-events: auto; position: absolute; inset: 0; z-index: 40;
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: 8px; text-align: center; padding: 16px;
+        color: var(--ui-canvas-text); background: rgba(28, 36, 25, 0.78);
+      }
+      #net-disconnect-overlay[hidden] { display: none; }
+      #net-disconnect-title { margin: 0; font-size: 24px; color: var(--ui-canvas-accent); text-shadow: var(--ui-canvas-text-shadow); }
+      #net-disconnect-sub { margin: 0; opacity: .95; }
+      #net-disconnect-hint { margin: 0 0 8px; opacity: .7; }
+      /* QR 主流程(票 #76,spec §3.3):大码 ≥屏宽 70%(竖屏);横屏壳(锁定
+         landscape)下方块受物理高度约束,显示边长策略取可用高度(qrRender
+         qrDisplaySizePx 单源)。模块 pixelated 放大保边缘锐利——相机对扫时
+         双线性模糊即不可读;quiet zone 白边由渲染层画进画布(QR_QUIET_MODULES)。
+         展示大码时面板让位(宽度随内容收缩,:has 不支持时回落 304px 裁切,
+         现役 WebView 基线 Chrome 105+ 均支持) */
+      #net-panel:has(#net-qr-view:not([hidden])) { width: auto; max-width: calc(100vw - 48px); }
+      /* 大码海报壳(收尾实测修正,票 #76):host-show/guest-answer 两展示态下,
+         面板头顶让位 60px 收紧为 8px、面板头(联机标题 + 关闭钮)让位——关闭
+         由动作行「返回」承接;给大码让出视口高度(横屏壳 363px 实测:旧口径
+         码底越界 70px 不可扫)。:has 同上,现役 WebView 基线支持 */
+      #net-panel:has(#net-qr-host-show:not([hidden])),
+      #net-panel:has(#net-qr-guest-answer:not([hidden])) { top: 8px; }
+      #net-panel:has(#net-qr-host-show:not([hidden])) .panel-head,
+      #net-panel:has(#net-qr-guest-answer:not([hidden])) .panel-head { display: none; }
+      .net-qr-title { margin-top: 8px; }
+      .net-qr-canvas {
+        display: block; margin: 10px auto 0; background: #fff;
+        image-rendering: pixelated;
+      }
+      .net-qr-video {
+        display: block; margin: 10px auto 0; width: 100%; aspect-ratio: 4 / 3;
+        background: #000; object-fit: cover;
+      }
+      #net-qr-status { margin-top: 8px; opacity: .9; text-align: center; }
+      #net-pair-actions { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
       #collection-progress { font-size: 24px; font-weight: normal; color: var(--ui-canvas-accent); }
       #collection-close { margin-left: auto; }
       #collection-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
@@ -318,12 +418,18 @@
         <span id="env-badge"></span><!-- 环境徽章(票 #15):「春 · 日 · 晴」,初始文本由 Hud 依核心环境状态写入;水域不进徽章,换水域面板可见 -->
         <span id="bait-badge" hidden></span><!-- 装备饵余量(review 修复,票 #17 故事 10):「香饵 ×9」,垂钓中商店不可开故常驻顶栏;未装备/耗尽自动隐藏,初始由 Hud 依钱包写入 -->
         <span id="countdown" hidden></span><!-- 顶栏倒计时(票 #24):限时挑战逐秒「1:23」,初始由 Hud 依核心模式状态写入;无限模式整元素隐藏,无残留 -->
+        <span id="opponent-zone" hidden><!-- 联机对方区(票 #73,spec §4.1):色相圆点 + 对方显示名 + 会话得分 + 三态状态签;单人不显,初值由 OpponentZone 依会话供给写入(首帧必写) -->
+          <span id="opponent-dot"></span><span id="opponent-name"></span><b id="opponent-score"></b><span id="opponent-status"></span>
+        </span>
         <!-- 商店顶栏入口已随票 #36 退役:开面板的唯一入口 = 世界商店摊位交互点(走近按动作键) -->
         <button id="collection-entry" type="button" class="pill">图鉴</button>
         <!-- 模式入口(票 #24):挂位与重开相邻(顶栏已满,不再新起一段);可用性随阶段变化(仅待机,见 modePanelPolicy),垂钓中置灰 -->
         <button id="mode-entry" type="button" class="pill">模式</button>
         <!-- 背包入口(票 #40,spec §2.4 顶栏保留清单新增):pill 入口、无快捷键;渔获区 + 收藏品区总览 -->
         <button id="backpack-entry" type="button" class="pill">背包</button>
+        <!-- 联机入口(票 #71,spec §3.2):pill「联机」开联机面板;不安全上下文(http 非 localhost)
+             点击即拦并提示,不放大面;仅 idle 可开,沿 panelExclusion 面板族 -->
+        <button id="net-entry" type="button" class="pill">联机</button>
         <button id="reset" type="button" class="pill">重开</button>
         <!-- 静音开关(spec #12):图标即状态,🔊 可听 / 🔇 已静音;持久化见 ui/muteStore.ts -->
         <button id="mute-toggle" type="button" class="pill" aria-label="静音">🔊</button>
@@ -417,6 +523,107 @@
           <div id="order-body"></div><!-- 行由 OrderPanel 依公告板当前订单生成:鱼种 × 品质门槛 × 数量 + 酬金与持有进度 + 交付钮 -->
         </div>
         <div id="order-feedback" hidden></div><!-- 交付反馈:面板内行内提示,不用 alert -->
+      </div>
+      <!-- 联机面板(票 #71 配对码回退 + 票 #76 QR 主流程,spec §3.2/§3.3):未联机态 =
+           「创建房间」(房主)/「加入房间」(客人)+ 同一 Wi-Fi 提示行;配对态双路径
+           并存——QR 主流程(默认):房主「等待客人加入」offer 大码 →「扫描客人的码」
+           次态,客人相机预览「对准房主的二维码」→ 扫中翻转「让房主扫描此码」answer
+           大码 +「连接中…」;配对码回退(#71 形态逐位保留):两端同构三步(1 复制 →
+           2 粘贴 → 3 连接)。底部动作行 = 双路径共用(扫码钮/返回我的码按次态显隐,
+           切换钮互转路径不拆尝试)。标题(等待客人加入/扫描客人的码/让房主扫描此码)
+           与「创建房间」等动作标签同款 = 静态位;状态行文案由 MultiplayerPanel 写入
+           (netCopy 单源)。联机中态 = 对方行 + 结束联机/离开房间(#71 回显面已随
+           票 #73 退役,会话态上屏归 HUD 对方区)。连接建立沿面板自动收起
+           (spec §3.3),收起 ≠ 断开 -->
+      <div id="net-panel" hidden>
+        <div class="panel-head">
+          <span class="panel-title">联机</span>
+          <button id="net-close" type="button" class="pill" aria-label="关闭联机">✕ 关闭</button>
+        </div>
+        <div id="net-idle-view">
+          <div id="net-actions">
+            <button id="net-create" type="button" class="mode-item"><span class="mode-name">创建房间</span><span class="mode-hint">我是房主</span></button>
+            <button id="net-join" type="button" class="mode-item"><span class="mode-name">加入房间</span><span class="mode-hint">我是客人</span></button>
+          </div>
+          <div id="net-wifi-hint">需与对方连接同一 Wi-Fi</div>
+          <!-- 外观选席(票 #72,spec §1.1/§2.4):加入屏本地先选外观(色相变体),
+               设备本地键记偏好;色板钮由 MultiplayerPanel 按 APPEARANCE_HUES 生成 -->
+          <div id="net-appearance">
+            <span class="shop-section-title">外观</span>
+            <div id="net-appearance-swatches"></div>
+          </div>
+        </div>
+        <div id="net-pairing-view" hidden>
+          <div id="net-qr-view" hidden>
+            <div id="net-qr-host-show" hidden>
+              <div class="net-qr-title">等待客人加入</div>
+              <canvas id="net-qr-canvas-host" class="net-qr-canvas"></canvas>
+            </div>
+            <div id="net-qr-host-scan" hidden>
+              <div class="net-qr-title">扫描客人的码</div>
+              <video id="net-qr-video-host" class="net-qr-video" muted playsinline></video>
+            </div>
+            <div id="net-qr-guest-scan" hidden>
+              <div class="net-qr-title">加入房间</div>
+              <video id="net-qr-video-guest" class="net-qr-video" muted playsinline></video>
+            </div>
+            <div id="net-qr-guest-answer" hidden>
+              <div class="net-qr-title">让房主扫描此码</div>
+              <canvas id="net-qr-canvas-guest" class="net-qr-canvas"></canvas>
+            </div>
+            <div id="net-qr-status"></div><!-- 状态行:请客人扫描此码/对准客人的二维码/对准房主的二维码/连接中… -->
+          </div>
+          <div id="net-code-view" hidden>
+            <div class="net-step">
+              <div class="shop-section-title">1 复制我的配对码</div>
+              <textarea id="net-my-code" rows="4" readonly></textarea><!-- 我的配对码由组合根生成后写入(房主即时,客人粘贴后);QR 态共用同一段码 -->
+              <button id="net-copy" type="button" class="pill net-soft">复制</button>
+            </div>
+            <div class="net-step">
+              <div class="shop-section-title">2 粘贴对方的配对码</div>
+              <textarea id="net-their-code" rows="4" placeholder="粘贴对方的配对码"></textarea>
+            </div>
+            <div class="net-step">
+              <div class="shop-section-title">3 连接</div>
+              <div id="net-connect-row">
+                <button id="net-connect" type="button" class="pill net-soft">连接</button>
+                <span id="net-status"></span><!-- 状态行:生成中/等待对方/连接中 -->
+              </div>
+            </div>
+          </div>
+          <div id="net-pair-actions"><!-- 双路径共用动作行:前两钮按 QR 次态显隐(MultiplayerPanel 写) -->
+            <button id="net-qr-host-scan-btn" type="button" class="pill net-soft" hidden>扫描客人的码</button>
+            <button id="net-qr-host-qr-btn" type="button" class="pill net-soft" hidden>返回我的码</button>
+            <button id="net-pair-mode-btn" type="button" class="pill net-soft">改用复制粘贴配对</button>
+            <button id="net-back" type="button" class="pill net-soft">返回</button>
+          </div>
+        </div>
+        <div id="net-connected-view" hidden>
+          <div id="net-peer-line"></div><!-- 对方行:初始文本由 MultiplayerPanel 在连接建立沿写入,状态签随帧翻(票 #77) -->
+          <button id="net-end" type="button" class="pill net-soft">结束联机</button><!-- 初始文案由 MultiplayerPanel 按角色写(结束联机/离开房间) -->
+          <!-- 客人「离开房间」一次确认摘要(票 #77,spec §3.2 沿 #62:列出将消失
+               的物品):引导行/物品行/保留说明 + 取消/离开;静态行文案由面板按
+               netCopy 单源写入,物品摘要每开一次确认现取(会话包镜像) -->
+          <div id="net-leave-box" hidden>
+            <div id="net-leave-lead"></div>
+            <div id="net-leave-lines"></div>
+            <div id="net-leave-hint"></div>
+            <div id="net-leave-row">
+              <button id="net-leave-cancel" type="button" class="pill net-soft">取消</button>
+              <button id="net-leave-yes" type="button" class="pill net-soft">离开</button>
+            </div>
+          </div>
+        </div>
+        <div id="net-error" hidden></div><!-- 配对反馈:行内提示(无法识别/失败/超时/相机不可用),不用 alert -->
+      </div>
+      <!-- 客人断开屏(票 #77,spec §4.3 离场演出四件套):房主断线(含主动结束
+           联机/直接关闭/3s 静默判死)盖住客人画面的全屏演出;四行文案由
+           DisconnectOverlay 按 netCopy 单源写入(spec 定稿照抄),主按钮回加入页 -->
+      <div id="net-disconnect-overlay" hidden>
+        <h2 id="net-disconnect-title"></h2>
+        <p id="net-disconnect-sub"></p>
+        <p id="net-disconnect-hint"></p>
+        <button id="net-disconnect-back" type="button" class="pill net-soft">返回加入</button>
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>

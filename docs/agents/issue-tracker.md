@@ -12,6 +12,9 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: `gh issue close <number> --comment "..."`
 
+- **本机 gh 2.83.2 勘误**:`gh issue edit` 不支持 `--json`;认领等写操作后用
+  `gh issue view <n> --json assignees --jq '[.assignees[].login]'` 复核。
+
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 
 ## Pull requests as a triage surface

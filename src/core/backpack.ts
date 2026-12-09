@@ -140,6 +140,17 @@ export class BackpackStore {
     return taken
   }
 
+  /**
+   * 清空两分区(票 #75:客人会话包的离场即散,spec §1.3「客人临时包内未寄存
+   * 的渔获/收藏品随会话消失」)。持久化实例同样可用(变动即落盘纪律不变,
+   * 清空即覆写空快照;当前唯一消费者是未注入持久化的客人会话包)。
+   */
+  clear(): void {
+    this.counts.clear()
+    this.collectibleCounts.clear()
+    this.persist()
+  }
+
   /** 启动还原:无档/损坏 → 沿用默认空包(readKvSnapshot 的降级语义) */
   private restore(): void {
     if (!this.persistence) return
