@@ -22,7 +22,6 @@ import type { TransferItem } from './storageWiring'
  */
 export class StoragePanel {
   private panelEl: HTMLElement
-  private closeBtn: HTMLButtonElement
   /** 左栏(背包)与右栏(储物箱):行容器 + 空栏占位 */
   private backpackListEl: HTMLElement
   private backpackEmptyEl: HTMLElement
@@ -48,16 +47,10 @@ export class StoragePanel {
   ) {
     this.exclusion?.register(this)
     this.panelEl = document.getElementById('storage-panel')!
-    this.closeBtn = document.getElementById('storage-close') as HTMLButtonElement
     this.backpackListEl = document.getElementById('storage-backpack-list')!
     this.backpackEmptyEl = document.getElementById('storage-backpack-empty')!
     this.boxListEl = document.getElementById('storage-box-list')!
     this.boxEmptyEl = document.getElementById('storage-box-empty')!
-
-    this.closeBtn.addEventListener('click', () => {
-      this.setOpen(false)
-      this.closeBtn.blur()
-    })
   }
 
   /**
@@ -77,6 +70,11 @@ export class StoragePanel {
   /** 供互斥协调器收起(其余面板打开时;对已收起面板幂等) */
   close(): void {
     this.setOpen(false)
+  }
+
+  /** 点按是否落在本面板内(组合根「点击面板外关闭」判定用;关闭钮已随 UX 改进移除) */
+  owns(target: EventTarget | null): boolean {
+    return target instanceof Node && this.panelEl.contains(target)
   }
 
   /** 每帧调用:离开待机自动收起、打开时刷新两栏(变化才写 DOM)。

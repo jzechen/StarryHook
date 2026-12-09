@@ -48,6 +48,7 @@ import { OpponentZone, opponentStatusText } from './ui/opponentZone'
 import { interactionLabel, interactionPromptText, nearestInteraction, parseInteractionSpots } from './world/interactions'
 import { warpHintAt } from './world/warpHint'
 import { waterDistancePx } from './world/waterDistance'
+import { waterEdgeSpot } from './world/waterSpot'
 import { WORLD_MAPS } from './world/maps'
 import type { MapId } from './core/types'
 import { baitBadgeText } from './ui/baitBadgeText'
@@ -74,6 +75,7 @@ import { roundSettlementText } from './ui/roundSettlementText'
 import { AudioSfxPlayer, MuteAwareSfxPlayer } from './ui/sfx'
 import { bgmForScene, phaseEdgeSfx, sfxForEvent } from './ui/sfxMapping'
 import { ShopPanel, type ShopBuyOutcome, type ShopSellOutcome } from './ui/shopPanel'
+import { SettingsPanel } from './ui/settingsPanel'
 import { StoragePanel } from './ui/storagePanel'
 import type { TransferItem } from './ui/storageWiring'
 import { stallPressAction } from './ui/interactionPolicy'
@@ -105,8 +107,9 @@ async function main(): Promise<void> {
   const params = new URLSearchParams(location.search)
   const seed = Number(params.get('seed')) || (Date.now() % 2147483647)
 
-  // 视口(ADR-0002):画布固定 480×270 逻辑分辨率,渲染 1x;
-  // CSS 整数倍放大 + nearest-neighbor(index.html image-rendering),resize 时纯函数重算信箱。
+  // 视口(ADR-0002,2026-12-09 修订为覆盖式裁切铺满):画布固定 480×270 逻辑
+  // 分辨率,渲染 1x;CSS 按窗口分数倍放大铺满全窗(长边方向溢出裁切)+
+  // nearest-neighbor(index.html image-rendering),resize 时纯函数重算。
   // DOM 覆盖层(#hud)不在此列,保持原生分辨率。
   const app = new Application()
   await app.init({
@@ -626,6 +629,10 @@ async function main(): Promise<void> {
         : [],
   })
 
+  // 设置面板(UX 改进):设备本地偏好入口(摇杆改位开关,默认关);纯 UI 面板,
+  // 无阶段门禁,经 PanelExclusion 与面板族互斥。开关状态经回调供给触控控件层
+  // ——座环拖拽改位 / 双击复位只在开启后生效(touchControls 消费)
+  const settingsPanel = new SettingsPanel(storage, panelExclusion)
   // 客人断开屏(票 #77,spec §4.3 离场演出四件套):房主断线(含主动结束联机/
   // 直接关闭/3s 静默判死)盖屏;「返回加入」回加入页(联机面板未联机态,入口
   // 门禁「仅 idle 可开」在面板 openIdle 内把关)
@@ -937,8 +944,8 @@ async function main(): Promise<void> {
     return list
   }
   // 已开面板(互斥协调器保证至多一个):面板打开时世界动作全歇、浮签全隐、移动锁死
-  const openPanel = (): { close(): void } | null =>
-    [collectionPanel, shopPanel, modePanel, backpackPanel, storagePanel, orderPanel, netPanel].find(p => p.isOpen()) ?? null
+  const openPanel = (): { close(): void; owns(target: EventTarget | null): boolean } | null =>
+    [collectionPanel, shopPanel, modePanel, backpackPanel, storagePanel, orderPanel, netPanel, settingsPanel].find(p => p.isOpen()) ?? null
   // 每帧刷新的「范围内最近交互点」:交互门禁/浮签/自动切水/摊位动作四方同源,
   // 不因各自取值时机不同而打架(核心门禁在 core.update 内消费的即本帧值)
   let nearestTarget: ReturnType<typeof nearestInteraction> = null
@@ -964,6 +971,8 @@ async function main(): Promise<void> {
         ? interactionLabel(nearestTarget.kind)
         : null,
     storage,
+    // 座环拖拽改位 / 双击复位的门禁(UX 改进):默认关,设置面板显式开启后才生效
+    repositionEnabled: () => settingsPanel.repositionEnabled(),
   })
   // 交互点来源注入(核心门禁:idle 按下须最近交互点是钓位才蓄力;
   // 面板打开时来源恒 null——动作键优先关面板,同一次按下不会「关面板又开竿」;
@@ -1002,10 +1011,30 @@ async function main(): Promise<void> {
     keys.clear()
     mouseHold = false
   })
-  // ESC 关面板(票 #36 spec §2.2 新增键位):与关闭钮/再按动作键同口径,幂等
+  // ESC 关面板(票 #36 spec §2.2 新增键位):与点面板外/再按动作键同口径,幂等
   window.addEventListener('keydown', e => {
     if (e.code !== 'Escape') return
     openPanel()?.close()
+  })
+  // 点面板外关闭(UX 改进,替代已移除的关闭钮):面板打开时,点按面板与顶栏
+  // (入口钮)/触控控件(动作钮关面板走既有意图策略)之外的区域即收起。
+  // 鼠标点按伴随动作键电平(mouseHold),关闭沿需抑制同一次按住再触发世界动作
+  // (摊位开面板/抛竿),pointerup/cancel 沿解除;触屏画布点按本无动作,不抑制
+  let suppressPress = false
+  document.addEventListener('pointerdown', e => {
+    const panel = openPanel()
+    if (!panel) return
+    if (panel.owns(e.target)) return
+    if (e.target instanceof Element && e.target.closest('#topbar')) return
+    if (e.target instanceof Element && e.target.closest('.touch-root')) return
+    panel.close()
+    if (e.pointerType !== 'touch') suppressPress = true
+  })
+  window.addEventListener('pointerup', () => {
+    suppressPress = false
+  })
+  window.addEventListener('pointercancel', () => {
+    suppressPress = false
   })
 
   app.ticker.add(tk => {
@@ -1045,7 +1074,8 @@ async function main(): Promise<void> {
 
     // 动作键(票 #36 spec §2.2)= E ∨ 空格 ∨ 鼠标按住 ∨ 触控动作钮,同语义等效;
     // 按下边沿与核心同帧同源(同一 holding 信号),摊位开面板/关面板按意图策略走
-    const holding = mouseHold || keys.has('Space') || keys.has('KeyE') || touch.holding
+    // 点面板外关闭沿(见上)抑制同一次鼠标按住:该电平不再进动作键通道
+    const holding = !suppressPress && (mouseHold || keys.has('Space') || keys.has('KeyE') || touch.holding)
     const pressed = holding && !prevHolding
     prevHolding = holding
     // 客人动作键电平上行(票 #74,spec §2.2 input {holding} 30Hz):电平聚合
@@ -1061,8 +1091,12 @@ async function main(): Promise<void> {
     // 客人会话中恢复供给(票 #74,spec §2.1:浮签/触控钮签/钓位自动切水按
     // 镜像相位恢复)——但本地核心的交互来源仍恒 null(垂钓权威在房主侧客人竿),
     // 世界动作(摊位/宝箱/叙物)与会话禁开口径维持(#72,本地面板/经济归 #75)
+    // 水边即钓点(UX 改进):命名交互点(含命名钓位)在范围内优先;范围内无
+    // 命名点且脚部点近水时补通用水边钓位(水边处处可抛竿,无 spotMul 修饰)
     const panelOpen = anyPanelOpen()
-    nearestTarget = panelOpen ? null : nearestInteraction(interactionsOf(director.mapId), core.px, core.py)
+    const namedTarget = panelOpen ? null : nearestInteraction(interactionsOf(director.mapId), core.px, core.py)
+    nearestTarget =
+      namedTarget ?? (panelOpen ? null : waterEdgeSpot(WORLD_MAPS[director.mapId], director.mapId, core.px, core.py))
 
     // 客人垂钓锁移动(票 #74,spec §2.1):镜像竿相非 idle 时方向分量清零——
     // 移动权威在本地,锁相来自房主侧第二 CoreLoop 的渲染态(带一个 RTT,可接受)

@@ -7,11 +7,11 @@
 export const LOGICAL_WIDTH = 480
 export const LOGICAL_HEIGHT = 270
 
-/** 视口适配结果:全部为整数 CSS 像素,保证画布落在像素网格上不糊 */
+/** 视口适配结果:画布覆盖全窗(长边方向溢出裁切),偏移取整防缝隙 */
 export interface ViewportFit {
-  /** 整数缩放倍数(>=1;窗口再小也钳到 1x,见下) */
+  /** 缩放倍数(>=1;窗口再小也钳到 1x,见下) */
   scale: number
-  /** 画布左/上偏移(信箱留边;窗口小于逻辑分辨率时为负值,居中后裁切) */
+  /** 画布左/上偏移(覆盖式居中,溢出方向为负值,被窗口裁掉) */
   offsetX: number
   offsetY: number
   /** 画布 CSS 尺寸 = 逻辑尺寸 × scale */
@@ -20,14 +20,16 @@ export interface ViewportFit {
 }
 
 /**
- * 由窗口尺寸计算整数缩放倍数与信箱偏移。
+ * 由窗口尺寸计算缩放倍数与偏移(覆盖式裁切)。
  *
- * 缩放 = min(窗宽/逻辑宽, 窗高/逻辑高) 向下取整:
- * 长边留边(信箱),画布永不拉伸、永不出现非整数倍采样。
+ * 缩放 = max(窗宽/逻辑宽, 窗高/逻辑高),保持比例、铺满全窗、**零留边**
+ * (UX 改进,2026-12-09 实机验收定案:窗口长宽比 ≠ 16:9 时,长边方向对称
+ * 溢出被窗口裁掉;相机跟随玩家,世界 960×416 大于视口,裁掉的只是单屏
+ * 可见范围的边角。整数倍约束的修订史见 ADR-0002:先整数倍 → 分数倍信箱
+ * → 覆盖式裁切)。
  *
  * 降级策略:窗口比逻辑分辨率还小时,rawScale < 1,钳到 1x——
- * 像素清晰优先于画面完整,画布保持 480×270 居中,四周对称溢出被窗口裁掉
- * (池塘居中,裁掉的只是边角岸地)。
+ * 像素清晰优先,画布保持 480×270 居中,四周对称溢出被窗口裁掉。
  */
 export function computeViewportFit(
   windowWidth: number,
@@ -35,8 +37,8 @@ export function computeViewportFit(
   logicalWidth: number,
   logicalHeight: number,
 ): ViewportFit {
-  const rawScale = Math.min(windowWidth / logicalWidth, windowHeight / logicalHeight)
-  const scale = Math.max(1, Math.floor(rawScale))
+  const rawScale = Math.max(windowWidth / logicalWidth, windowHeight / logicalHeight)
+  const scale = Math.max(1, rawScale)
   const width = logicalWidth * scale
   const height = logicalHeight * scale
   return {

@@ -48,12 +48,19 @@ class StubElement {
   replaceChildren(): void {
     this.children.length = 0
   }
+  /** 子树包含判定(面板 owns() 的「点面板外关闭」判定缝用;桩内按 children 递归) */
+  contains(el: StubElement): boolean {
+    if (el === this) return true
+    return this.children.some(c => c.contains(el))
+  }
 }
 
 let byId: Map<string, StubElement>
 
 beforeEach(() => {
   byId = new Map()
+  // owns() 的 instanceof 判定:桩环境无内置 Node,桩成 StubElement 本类
+  vi.stubGlobal('Node', StubElement)
   vi.stubGlobal('document', {
     getElementById: (id: string): StubElement => {
       let el = byId.get(id)
@@ -221,10 +228,16 @@ describe('OrderPanel:开关口径(互斥/自动收起/关闭)', () => {
     expect(panel.isOpen()).toBe(false)
   })
 
-  it('关闭口径:关闭钮收起面板', () => {
+  it('关闭口径:点按面板内 owns 判真,面板外目标判假(组合根点面板外关闭的判定缝)', () => {
     const { panel } = makePanel({ fishId: 'xiaobaitiao', minQuality: 'normal', count: 2 })
     panel.open()
-    byId.get('order-close')!.click()
+    const panelEl = byId.get('order-panel')!
+    const outside = byId.get('hud')!
+    expect(panel.owns(panelEl as unknown as EventTarget)).toBe(true)
+    expect(panel.owns(outside as unknown as EventTarget)).toBe(false)
+    expect(panel.owns(null)).toBe(false)
+    // 关闭动作本身仍走公开缝(ESC/动作键/点面板外都收口到 close)
+    panel.close()
     expect(panel.isOpen()).toBe(false)
   })
 })

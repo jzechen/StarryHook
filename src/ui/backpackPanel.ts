@@ -22,7 +22,6 @@ import { qualityLabel } from './qualityLabel'
 export class BackpackPanel {
   private entryBtn: HTMLButtonElement
   private panelEl: HTMLElement
-  private closeBtn: HTMLButtonElement
   /** 渔获区与收藏品区:行容器 + 空区占位 */
   private catchListEl: HTMLElement
   private catchEmptyEl: HTMLElement
@@ -44,7 +43,6 @@ export class BackpackPanel {
     this.exclusion?.register(this)
     this.entryBtn = document.getElementById('backpack-entry') as HTMLButtonElement
     this.panelEl = document.getElementById('backpack-panel')!
-    this.closeBtn = document.getElementById('backpack-close') as HTMLButtonElement
     this.catchListEl = document.getElementById('backpack-catch-list')!
     this.catchEmptyEl = document.getElementById('backpack-catch-empty')!
     this.collectibleListEl = document.getElementById('backpack-collectible-list')!
@@ -54,10 +52,6 @@ export class BackpackPanel {
       if (this.allowed) this.setOpen(!this.opened)
       // 移除按钮焦点,避免之后按空格误触开关(与既有面板入口同理由)
       ;(document.activeElement as HTMLElement | null)?.blur()
-    })
-    this.closeBtn.addEventListener('click', () => {
-      this.setOpen(false)
-      this.closeBtn.blur()
     })
   }
 
@@ -69,6 +63,11 @@ export class BackpackPanel {
   /** 供互斥协调器收起(其余面板打开时;对已收起面板幂等) */
   close(): void {
     this.setOpen(false)
+  }
+
+  /** 点按是否落在本面板内(组合根「点击面板外关闭」判定用;关闭钮已随 UX 改进移除) */
+  owns(target: EventTarget | null): boolean {
+    return target instanceof Node && this.panelEl.contains(target)
   }
 
   /** 每帧调用:同步入口可用性、禁用阶段自动收起、打开时刷新两分区(变化才写 DOM)。

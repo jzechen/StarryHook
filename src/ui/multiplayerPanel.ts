@@ -241,9 +241,6 @@ export class MultiplayerPanel {
       if (multiplayerPanelAllowed(deps.core.phase)) this.setOpen(!this.opened)
       ;(document.activeElement as HTMLElement | null)?.blur()
     })
-    document.getElementById('net-close')!.addEventListener('click', () => {
-      this.close()
-    })
     document.getElementById('net-create')!.addEventListener('click', () => {
       void this.beginHost()
     })
@@ -289,7 +286,7 @@ export class MultiplayerPanel {
   }
 
   /**
-   * 收起(ESC/关钮/互斥/离开待机共用):配对尝试一并拆除(半途的建连不留
+   * 收起(ESC/点面板外/互斥/离开待机共用):配对尝试一并拆除(半途的建连不留
    * 后台,相机随收口关闭);已连接会话保留——收起 ≠ 结束,结束走「结束联机/
    * 离开房间」。
    */
@@ -299,6 +296,11 @@ export class MultiplayerPanel {
       this.deps.ports.endSession()
       this.resetToIdle()
     }
+  }
+
+  /** 点按是否落在本面板内(组合根「点击面板外关闭」判定用;关闭钮已随 UX 改进移除) */
+  owns(target: EventTarget | null): boolean {
+    return target instanceof Node && this.panelEl.contains(target)
   }
 
   /**

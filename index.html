@@ -71,18 +71,38 @@
         color: var(--ui-text);
       }
       /* 顶栏浮在场景上:裸文字走画布面令牌(暖米白 + 轻投影),数字暖金。
-         flex-wrap 兜底窄窗:绝对定位 + body overflow hidden,不换行时右侧
-         pill(重开/静音)会被裁出画面不可点,放不下即折到下一行 */
+         单行不折行(UX 改进:折行会压到游戏画面上)——窄窗靠下方两级紧凑
+         media query 收缩间距/字号/按钮内边距;绝对定位 + body overflow hidden,
+         放不下时优先收紧,不再折行 */
       #topbar {
         position: absolute; top: 14px; left: 16px; right: 16px;
-        display: flex; flex-wrap: wrap; align-items: center; gap: 14px;
+        display: flex; flex-wrap: nowrap; align-items: center; gap: 14px;
         color: var(--ui-canvas-text);
         text-shadow: var(--ui-canvas-text-shadow);
         font-size: 12px; white-space: nowrap;
       }
       #topbar b { font-size: 24px; font-weight: normal; color: var(--ui-canvas-accent); }
-      /* 胶囊按钮公共样式(票 #48 素材化):图鉴入口 / 重开 / 静音 / 各面板关闭共用
-         Kenney 木钮(slice 12,边厚压到 8px 保紧凑控件高度);悬停 = 换 pressed 素材,
+      /* 窄窗紧凑一级:间距与数字先收。断点 1024:基础行实测内容宽 ~946px(scrollW,
+         真机 Medium Phone API 36 WebView 914px 宽 + 桌面 960px 窗都会溢出),1024
+         以下一律收紧;真机 914px 下收紧后实测 ~766px,完整单行(2026-12-09 实机回归) */
+      @media (max-width: 1024px) {
+        #topbar { top: 10px; gap: 8px; }
+        #topbar b { font-size: 18px; }
+        .pill { padding: 2px 6px; border-width: 5px; min-height: 24px; }
+      }
+      /* 窄窗紧凑二级:间距/数字/钮内边距再收 + 整行 zoom 收缩,保单行完整可见不裁切
+         (zoom 长期被 Chromium/WebKit 支持并已标准化;布局盒随缩,命中区一致) */
+      @media (max-width: 800px) {
+        #topbar { top: 8px; gap: 4px; letter-spacing: 0; zoom: 0.9; }
+        #topbar b { font-size: 14px; }
+        #env-badge { letter-spacing: 0; }
+        .pill { padding: 1px 4px; border-width: 4px; min-height: 20px; }
+      }
+      @media (max-width: 680px) {
+        #topbar { zoom: 0.8; }
+      }
+      /* 胶囊按钮公共样式(票 #48 素材化):图鉴/模式/背包/联机/设置/重开/静音
+         入口共用 Kenney 木钮(slice 12,边厚压到 8px 保紧凑控件高度);悬停 = 换 pressed 素材,
          焦点态(键盘可达)与禁用态(置灰)由下面的统一规则承载,不逐钮重复 */
       .pill {
         pointer-events: auto;
@@ -132,7 +152,7 @@
          面板宽度按 #47 几何清单逐面板重定(商店 276→336,其余同边厚补偿 +60)。
          标题条 = 内嵌木牌(panelInset_brown fill,见 .panel-head),不再通栏负外边距;
          border-image 不吃 border-radius,圆角由素材自带(radius 置 0) */
-      #mode-panel, #shop-panel, #backpack-panel, #storage-panel, #collection-panel, #order-panel, #net-panel {
+      #mode-panel, #shop-panel, #backpack-panel, #storage-panel, #collection-panel, #order-panel, #net-panel, #settings-panel {
         pointer-events: auto; position: absolute; top: 60px; right: 16px;
         overflow: hidden;
         background: var(--ui-surface);
@@ -301,6 +321,12 @@
       #net-end { margin-top: 10px; }
       #net-error { margin-top: 8px; opacity: .95; }
       #net-error[hidden] { display: none; }
+      /* 设置面板(UX 改进):壳走面板族公共选择器;开关行沿 .mode-item 同族,
+         当前态(开/关)尾签由 SettingsPanel 写入;纯设备本地偏好,无阶段门禁 */
+      #settings-panel { width: 304px; }
+      #settings-panel[hidden] { display: none; }
+      #settings-list { margin: 10px 0 0; display: grid; gap: 6px; }
+      #settings-hint { margin-top: 10px; opacity: .7; }
       /* 客人「离开房间」确认摘要(票 #77,spec §3.2 沿 #62):联机中态内的次级
          块,列出将消失的物品(空包「无」占位);文案由面板按 netCopy 写入 */
       #net-leave-box { margin-top: 10px; display: grid; gap: 6px; }
@@ -348,7 +374,6 @@
       #net-qr-status { margin-top: 8px; opacity: .9; text-align: center; }
       #net-pair-actions { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
       #collection-progress { font-size: 24px; font-weight: normal; color: var(--ui-canvas-accent); }
-      #collection-close { margin-left: auto; }
       #collection-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
       .fish-item {
         display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px;
@@ -430,6 +455,8 @@
         <!-- 联机入口(票 #71,spec §3.2):pill「联机」开联机面板;不安全上下文(http 非 localhost)
              点击即拦并提示,不放大面;仅 idle 可开,沿 panelExclusion 面板族 -->
         <button id="net-entry" type="button" class="pill">联机</button>
+        <!-- 设置入口(UX 改进):pill「设置」开设置面板(摇杆改位开关等设备本地偏好) -->
+        <button id="settings-entry" type="button" class="pill">设置</button>
         <button id="reset" type="button" class="pill">重开</button>
         <!-- 静音开关(spec #12):图标即状态,🔊 可听 / 🔇 已静音;持久化见 ui/muteStore.ts -->
         <button id="mute-toggle" type="button" class="pill" aria-label="静音">🔊</button>
@@ -441,7 +468,6 @@
         <div class="panel-head">
           <span class="panel-title">图鉴</span>
           <b id="collection-progress"></b><!-- 初始文本由 CollectionPanel 依收集册目录长度写入 -->
-          <button id="collection-close" type="button" class="pill" aria-label="关闭图鉴">✕ 关闭</button>
         </div>
         <ul id="collection-list"></ul>
       </div>
@@ -450,7 +476,6 @@
         <div class="panel-head">
           <span class="panel-title">商店</span>
           <b id="shop-coins"></b><!-- 金币余额(GLOSSARY 金币)常驻面板头,初始文本由 ShopPanel 依钱包写入 -->
-          <button id="shop-close" type="button" class="pill" aria-label="关闭商店">✕ 关闭</button>
         </div>
         <!-- 渔获区块(票 #39,spec §4.3 商店摊位兼收购):余额旁常驻,按(鱼种 × 品质)堆叠,
              行内「卖 1 / 全卖」,卖出走 wallet.earn(组合根接线);空包给占位提示 -->
@@ -465,7 +490,6 @@
       <div id="mode-panel" hidden>
         <div class="panel-head">
           <span class="panel-title">模式</span>
-          <button id="mode-close" type="button" class="pill" aria-label="关闭模式">✕ 关闭</button>
         </div>
         <div id="mode-list"></div><!-- 行由 ModePanel 生成:无限休闲 / 限时挑战 + 当前模式标识;切换走核心 setMode -->
         <div id="mode-best"></div><!-- 限时单局最高纪录(票 #22/#23 纪录双轨),初始文本由 ModePanel 依 TimedBestStore 写入 -->
@@ -476,7 +500,6 @@
       <div id="backpack-panel" hidden>
         <div class="panel-head">
           <span class="panel-title">背包</span>
-          <button id="backpack-close" type="button" class="pill" aria-label="关闭背包">✕ 关闭</button>
         </div>
         <div id="backpack-catch">
           <div class="shop-section-title">渔获</div>
@@ -494,7 +517,6 @@
       <div id="storage-panel" hidden>
         <div class="panel-head">
           <span class="panel-title">储物箱</span>
-          <button id="storage-close" type="button" class="pill" aria-label="关闭储物箱">✕ 关闭</button>
         </div>
         <div id="storage-columns">
           <div class="storage-col">
@@ -516,7 +538,6 @@
       <div id="order-panel" hidden>
         <div class="panel-head">
           <span class="panel-title">公告板</span>
-          <button id="order-close" type="button" class="pill" aria-label="关闭公告板">✕ 关闭</button>
         </div>
         <div id="order-current">
           <div class="shop-section-title">当前委托</div>
@@ -538,7 +559,6 @@
       <div id="net-panel" hidden>
         <div class="panel-head">
           <span class="panel-title">联机</span>
-          <button id="net-close" type="button" class="pill" aria-label="关闭联机">✕ 关闭</button>
         </div>
         <div id="net-idle-view">
           <div id="net-actions">
@@ -615,6 +635,21 @@
           </div>
         </div>
         <div id="net-error" hidden></div><!-- 配对反馈:行内提示(无法识别/失败/超时/相机不可用),不用 alert -->
+      </div>
+      <!-- 设置面板(UX 改进):设备本地偏好(摇杆改位开关,默认关)。
+           开关开启后触屏端才允许拖动摇杆座改位 / 双击座复位(touchControls 消费);
+           纯 UI 偏好,不触玩法状态,面板常开不随阶段自动收起 -->
+      <div id="settings-panel" hidden>
+        <div class="panel-head">
+          <span class="panel-title">设置</span>
+        </div>
+        <div id="settings-list">
+          <button id="settings-joystick-reposition" type="button" class="mode-item">
+            <span class="mode-name">摇杆改位</span>
+            <span class="mode-hint" id="settings-joystick-state">关</span>
+          </button>
+        </div>
+        <div id="settings-hint">开启后可拖动左下摇杆座改位,双击摇杆座复位默认位置</div>
       </div>
       <!-- 客人断开屏(票 #77,spec §4.3 离场演出四件套):房主断线(含主动结束
            联机/直接关闭/3s 静默判死)盖住客人画面的全屏演出;四行文案由

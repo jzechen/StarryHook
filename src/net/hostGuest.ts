@@ -5,6 +5,7 @@ import { Rng, deriveSeed } from '../core/rng'
 import type { FishQuality, MapId, Weather } from '../core/types'
 import { nearestInteraction, type InteractionSpotDef } from '../world/interactions'
 import { deriveWaterArea, isKnownMapId, WORLD_MAPS } from '../world/maps'
+import { waterEdgeSpot } from '../world/waterSpot'
 import { worldCollisionSource } from '../world/worldMap'
 import { rodSnapshot } from './rodSnapshot'
 import type { PosPayload, RodRenderState } from './protocol'
@@ -39,6 +40,9 @@ export function sessionGuestRng(mainSeed: number): Rng {
  * 钓位」的门禁读数。decode 只验「mapId 为非空串」,语义键由消费侧裁决——
  * 未知 mapId 直接返回 null(不拿它查 WORLD_MAPS、不抛),沿 isKnownMapId
  * 既有守卫;无位置流(客人未进场)同样 null。
+ * 水边即钓点(UX 改进,与组合根本地路径同口径):命名交互点在范围内时按其
+ * kind 裁决(钓位带 spotMul,非钓位 = null 不回退);范围外无命名点且近水时
+ * 补通用水边钓位(waterEdgeSpot 单源,与本地路径同缝)。
  */
 export function guestSpotSource(
   pos: PosPayload | null,
@@ -46,7 +50,9 @@ export function guestSpotSource(
 ): InteractionTargetView | null {
   if (!pos || !isKnownMapId(pos.mapId)) return null
   const target = nearestInteraction(spotsOf(pos.mapId), pos.x, pos.y)
-  return target?.kind === 'spot' ? { kind: 'spot', spotMul: target.spotMul } : null
+  if (target) return target.kind === 'spot' ? { kind: 'spot', spotMul: target.spotMul } : null
+  const edge = waterEdgeSpot(WORLD_MAPS[pos.mapId], pos.mapId, pos.x, pos.y)
+  return edge ? { kind: 'spot', spotMul: edge.spotMul } : null
 }
 
 export interface HostGuestRodDeps {

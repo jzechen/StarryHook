@@ -36,7 +36,6 @@ export class CollectionPanel {
   private entryBtn: HTMLButtonElement
   private panelEl: HTMLElement
   private progressEl: HTMLElement
-  private closeBtn: HTMLButtonElement
   /** 每种鱼一行,按难度升序建立(见 PANEL_FISH);名称/详情文本由 refresh 按收集状态填充,
    *  出没条件次行(fish-habitat)与收集状态无关,建行时一次写入 */
   private rows: { root: HTMLLIElement; nameEl: HTMLElement; detailEl: HTMLElement }[] = []
@@ -55,7 +54,6 @@ export class CollectionPanel {
     this.entryBtn = document.getElementById('collection-entry') as HTMLButtonElement
     this.panelEl = document.getElementById('collection-panel')!
     this.progressEl = document.getElementById('collection-progress')!
-    this.closeBtn = document.getElementById('collection-close') as HTMLButtonElement
     const listEl = document.getElementById('collection-list')!
 
     // 进度初始文本由脚本依目录长度写入(HTML 不硬编码 0/5);此后 refresh 按收集状态刷新
@@ -93,10 +91,6 @@ export class CollectionPanel {
       // 移除按钮焦点,避免之后按空格误触开关(与重开按钮同理由)
       ;(document.activeElement as HTMLElement | null)?.blur()
     })
-    this.closeBtn.addEventListener('click', () => {
-      this.setOpen(false)
-      this.closeBtn.blur()
-    })
   }
 
   /** 每帧调用:同步入口可用性、禁用阶段自动收起、打开时刷新进度与条目 */
@@ -115,6 +109,11 @@ export class CollectionPanel {
   /** 供互斥协调器收起(其余面板打开时;对已收起面板幂等) */
   close(): void {
     this.setOpen(false)
+  }
+
+  /** 点按是否落在本面板内(组合根「点击面板外关闭」判定用;关闭钮已随 UX 改进移除) */
+  owns(target: EventTarget | null): boolean {
+    return target instanceof Node && this.panelEl.contains(target)
   }
 
   private setOpen(open: boolean): void {

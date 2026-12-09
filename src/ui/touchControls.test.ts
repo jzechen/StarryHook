@@ -113,7 +113,7 @@ function pointerEvent(overrides: Record<string, unknown> = {}): Record<string, u
   }
 }
 
-/** 建控件层(面板/浮签/时钟全为可编程桩) */
+/** 建控件层(面板/浮签/时钟全为可编程桩;改位门禁缺省开——门禁语义另测) */
 function makeControls(overrides: Partial<TouchControlsDeps> = {}): {
   controls: TouchControls
   storage: ReturnType<typeof memoryStorage>
@@ -128,6 +128,7 @@ function makeControls(overrides: Partial<TouchControlsDeps> = {}): {
     actionLabel: () => actionLabel,
     storage,
     now: () => clockMs,
+    repositionEnabled: () => true,
     ...overrides,
   })
   return {
@@ -386,6 +387,40 @@ describe('触控控件层 TouchControls(票 #78 spec §6)', () => {
     joy.dispatch('pointerdown', pointerEvent({ pointerId: 1, clientX: 160, clientY: 100 }))
     dispatchWindow('pointerup', pointerEvent({ pointerId: 1 }))
     expect(joy.style['left']).toBe('60px') // 仍是自定义位
+    expect(storage.get(JOYSTICK_POS_KEY)).toBe('{"x":124,"y":64}')
+  })
+
+  it('改位门禁(UX 改进):未开启时座环按住拖动无效(座不动、不持久化),摇帽转向不受影响', () => {
+    const { controls, storage } = makeControls({ repositionEnabled: () => false })
+    const { joy, knob } = domOf()
+    // 座环:按下拖动松开 → 座保持 CSS 默认位(left 未写 inline),无持久化
+    joy.dispatch('pointerdown', pointerEvent({ pointerId: 1, clientX: 100, clientY: 100 }))
+    dispatchWindow('pointermove', pointerEvent({ pointerId: 1, clientX: 200, clientY: 200 }))
+    dispatchWindow('pointerup', pointerEvent({ pointerId: 1 }))
+    expect(joy.style['left']).toBeUndefined()
+    expect(storage.get(JOYSTICK_POS_KEY)).toBeFalsy()
+    // 摇帽转向不受门禁:同 pointerId 仍可起转向会话并给出方向分量
+    knob.dispatch('pointerdown', pointerEvent({ pointerId: 1, clientX: 64, clientY: 64 }))
+    dispatchWindow('pointermove', pointerEvent({ pointerId: 1, clientX: 120, clientY: 64 }))
+    expect(controls.sample().dx).toBe(1)
+    dispatchWindow('pointerup', pointerEvent({ pointerId: 1 }))
+    expect(controls.sample().dx).toBe(0)
+  })
+
+  it('改位门禁动态生效:运行中开启后座环拖拽即恢复(设置面板开关即时可用)', () => {
+    let repositionOn = false
+    const { storage } = makeControls({ repositionEnabled: () => repositionOn })
+    const { joy } = domOf()
+    // 关闭态拖动:无效
+    joy.dispatch('pointerdown', pointerEvent({ pointerId: 1, clientX: 100, clientY: 100 }))
+    dispatchWindow('pointermove', pointerEvent({ pointerId: 1, clientX: 160, clientY: 100 }))
+    dispatchWindow('pointerup', pointerEvent({ pointerId: 1 }))
+    expect(storage.get(JOYSTICK_POS_KEY)).toBeFalsy()
+    // 开启后同款拖动:生效并持久
+    repositionOn = true
+    joy.dispatch('pointerdown', pointerEvent({ pointerId: 1, clientX: 100, clientY: 100 }))
+    dispatchWindow('pointermove', pointerEvent({ pointerId: 1, clientX: 160, clientY: 100 }))
+    dispatchWindow('pointerup', pointerEvent({ pointerId: 1 }))
     expect(storage.get(JOYSTICK_POS_KEY)).toBe('{"x":124,"y":64}')
   })
 })

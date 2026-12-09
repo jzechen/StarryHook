@@ -6,9 +6,10 @@
  * - 动作钮 = 按住(holding),与桌面端 E/空格/鼠标按住同一动作键通道
  *   (GLOSSARY 动作键;蓄力=按住与桌面端语义逐位一致,核心循环零改动);
  * - 面板打开时控件全隐(组合根经 panelOpen 注入;main.ts openPanel 列表挂点);
- * - 位置自定义:按住座环直接拖(增量拖拽不跳指,非设置面板)+ 双击座复位
- *   默认左下;位置存设备本地键(joystickPlacement,与外观偏好同款待遇,
- *   客人也可持久);摇帽 = 转向面,座环 = 改位面,两指可并行;
+ * - 位置自定义(UX 改进收口):默认关闭,设置面板「摇杆改位」开启后才允许
+ *   按住座环拖拽改位(增量拖拽不跳指)+ 双击座复位默认左下;位置存设备本地键
+ *   (joystickPlacement,与外观偏好同款待遇,客人也可持久);
+ *   摇帽 = 转向面,座环 = 改位面,两指可并行;
  * - 动作钮固定右下,不开放自定义;浮签随最近交互点变文案(actionLabel 注入);
  * - safe-area-inset 与横屏提示直接 CSS(样式随本模块自注入,index.html 零改动);
  * - 仅触屏环境启用:pointer: coarse 判定 + 首次触摸兜底(桌面输入路径不受扰)。
@@ -44,6 +45,11 @@ export interface TouchControlsDeps {
   storage?: KvStorage
   /** 时钟(双击判定;缺省 performance.now,测试注入) */
   now?: () => number
+  /**
+   * 座环改位门禁(UX 改进):拖座改位 / 双击复位只在设置面板显式开启后生效
+   * (默认关,防误触);缺省恒 false。摇帽转向不受此门禁。
+   */
+  repositionEnabled?: () => boolean
 }
 
 /** 轻点容差(像素):座上按住几乎未动 = 轻点(算双击),位移更大 = 改位(持久) */
@@ -214,10 +220,12 @@ export class TouchControls {
       this.joyOriginY = rect.top + rect.height / 2
       this.steer(e.clientX, e.clientY)
     })
-    // 座环 = 改位面:增量拖拽(座 1:1 跟随指针位移,不跳指)
+    // 座环 = 改位面:增量拖拽(座 1:1 跟随指针位移,不跳指)。
+    // 改位门禁(UX 改进):设置面板「摇杆改位」关闭时座环无反应(转向仍走摇帽)
     this.joyEl.addEventListener('pointerdown', (e: PointerEvent) => {
       e.preventDefault()
       if (this.seatPointerId !== null) return
+      if (!(this.deps.repositionEnabled?.() ?? false)) return
       this.enable()
       this.seatPointerId = e.pointerId
       this.seatPressX = e.clientX

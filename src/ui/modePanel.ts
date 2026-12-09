@@ -29,7 +29,6 @@ const MODE_OPTIONS: readonly { mode: GameMode; label: string; hint: string }[] =
 export class ModePanel {
   private entryBtn: HTMLButtonElement
   private panelEl: HTMLElement
-  private closeBtn: HTMLButtonElement
   private bestEl: HTMLElement
   /** 每个模式一行,行序 = MODE_OPTIONS 序;当前标识由 update 按变化刷新 */
   private rows: { btn: HTMLButtonElement; currentEl: HTMLElement }[] = []
@@ -57,7 +56,6 @@ export class ModePanel {
     this.exclusion?.register(this)
     this.entryBtn = document.getElementById('mode-entry') as HTMLButtonElement
     this.panelEl = document.getElementById('mode-panel')!
-    this.closeBtn = document.getElementById('mode-close') as HTMLButtonElement
     this.bestEl = document.getElementById('mode-best')!
     const listEl = document.getElementById('mode-list')!
 
@@ -99,10 +97,6 @@ export class ModePanel {
       // 移除按钮焦点,避免之后按空格误触开关(与既有面板入口同理由)
       ;(document.activeElement as HTMLElement | null)?.blur()
     })
-    this.closeBtn.addEventListener('click', () => {
-      this.setOpen(false)
-      this.closeBtn.blur()
-    })
   }
 
   /** 是否打开(组合根动作键意图/ESC 关面板用,票 #36) */
@@ -113,6 +107,11 @@ export class ModePanel {
   /** 供互斥协调器收起(其余面板打开时;对已收起面板幂等) */
   close(): void {
     this.setOpen(false)
+  }
+
+  /** 点按是否落在本面板内(组合根「点击面板外关闭」判定用;关闭钮已随 UX 改进移除) */
+  owns(target: EventTarget | null): boolean {
+    return target instanceof Node && this.panelEl.contains(target)
   }
 
   /**

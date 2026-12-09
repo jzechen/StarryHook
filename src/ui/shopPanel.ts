@@ -45,14 +45,13 @@ interface ShopRow {
  * 即自动装备、卖出 = 背包取出 + wallet.earn,协调归组合根;面板只管展示与反馈)。
  * 开关策略见 shopPanelPolicy——仅待机可开,打开时核心循环照常推进;
  * 经 PanelExclusion 自注册,与图鉴/模式面板互斥。
- * 关闭口径(spec §2.4):关闭钮 + ESC + 再按动作键(组合根按意图策略收起)。
+ * 关闭口径:ESC + 再按动作键(组合根按意图策略收起)+ 点面板外(组合根);关闭钮已随 UX 改进移除。
  * 余额、饵余量与渔获堆叠常驻面板、动作后即时刷新(签名守卫,变化才写 DOM;
  * 渔获区块自持签名,堆叠变化才重建行);不足/无意义购买与空包卖出给面板内
  * 行内提示(不用 alert);装备中的饵行尾注「装备中」。
  */
 export class ShopPanel {
   private panelEl: HTMLElement
-  private closeBtn: HTMLButtonElement
   private coinsEl: HTMLElement
   private feedbackEl: HTMLElement
   /** 渔获区块(票 #39):堆叠行容器与空包占位 */
@@ -89,7 +88,6 @@ export class ShopPanel {
   ) {
     this.exclusion?.register(this)
     this.panelEl = document.getElementById('shop-panel')!
-    this.closeBtn = document.getElementById('shop-close') as HTMLButtonElement
     this.coinsEl = document.getElementById('shop-coins')!
     this.feedbackEl = document.getElementById('shop-feedback')!
     this.catchListEl = document.getElementById('shop-catch-list')!
@@ -136,11 +134,6 @@ export class ShopPanel {
     this.coinsEl.textContent = `${this.wallet.coins()} 金币`
     // 渔获区块初始渲染(空包 → 占位提示;启动捕获后的堆叠在打开时按签名刷新)
     this.refreshCatch()
-
-    this.closeBtn.addEventListener('click', () => {
-      this.setOpen(false)
-      this.closeBtn.blur()
-    })
   }
 
   /**
@@ -168,6 +161,11 @@ export class ShopPanel {
   /** 供互斥协调器收起(其余面板打开时;对已收起面板幂等) */
   close(): void {
     this.setOpen(false)
+  }
+
+  /** 点按是否落在本面板内(组合根「点击面板外关闭」判定用;关闭钮已随 UX 改进移除) */
+  owns(target: EventTarget | null): boolean {
+    return target instanceof Node && this.panelEl.contains(target)
   }
 
   /** 饵行详情:价格 · 单次竿数 · 库存;装备中的行尾注「装备中」(refresh 随装备槽/库存刷新) */
