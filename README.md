@@ -1,60 +1,62 @@
 # StarryHook
 
-类星露谷的独立钓鱼小游戏(浏览器,TypeScript + PixiJS),支持**双人本地联机**(P2P,无互联网服务器)与**安卓壳**运行。
+A Stardew-Valley-style indie fishing game (browser, TypeScript + PixiJS) with **local two-player co-op** (P2P over WebRTC — no internet server, no accounts) and an **Android shell** (Capacitor).
 
-## 开发
+English | [中文](README.zh-CN.md)
+
+## Development
 
 ```bash
 pnpm install
 pnpm dev      # http://localhost:5173
-pnpm test     # 核心逻辑单测(vitest)
-pnpm build    # 类型检查 + 生产构建
+pnpm test     # unit tests (vitest)
+pnpm build    # type check + production build
 ```
 
-- 调参:手感参数集中在 `src/config.ts`,Vite 热更即时生效
-- 复现:`http://localhost:5173/?seed=123` 可复现一整局随机序列
-- 术语:见 `GLOSSARY.md`;技术决策:见 `docs/adr/`;跨票接缝:见 `docs/notes/integration-seams.md`
+- Tuning: gameplay parameters live in `src/config.ts`, hot-reloaded by Vite
+- Reproducibility: `http://localhost:5173/?seed=123` replays a whole session's RNG
+- Glossary: `GLOSSARY.md` · Architecture decisions: `docs/adr/` · Cross-ticket integration notes: `docs/notes/integration-seams.md`
 
-## 双人联机(本地 P2P)
+## Two-Player Local Multiplayer (P2P)
 
-顶栏「联机」→ 一端**创建房间**(房主)、另一端**加入房间**(客人),同一 Wi-Fi 下经 WebRTC DataChannel 直连,零账号零服务器:
+Top-bar **Multiplayer** → one side **creates a room** (host), the other **joins** (guest). Direct WebRTC DataChannel connection on the same Wi-Fi — zero accounts, zero servers:
 
-- **配对**:双向扫码(默认)或配对码复制粘贴(回退);配对超时/版本不符/房间已满均有明确提示
-- **权威**:房主权威模拟(经济/图鉴/订单/世界),客人本地模拟自己的移动;客人是临时角色——零存档,等级/竿档镜像房主,**离场未寄存的渔获即散**(寄存储物箱才可保留)
-- **归属**:金币/鱼饵/订单/储物箱/图鉴共享,背包与得分分属;售鱼/交付/开箱经房主侧意图执行器,行内反馈带一个局域网 RTT
-- **断线**:任一侧 3s 静默判死,不自动重连;客人的竿停喂输入自然脱钩
-- 前提:两端须以 `https` 或 `localhost` 打开(浏览器安全上下文要求);AP 隔离/访客 Wi-Fi 下无法直连
+- **Pairing**: mutual QR scan (default) or copy-paste pairing code (fallback); explicit errors for timeout, version mismatch and room-full
+- **Authority**: host-authoritative simulation (economy, collection, orders, world); the guest simulates their own movement locally. The guest is a **temporary character** — no save, level/rod mirror the host, and **unbanked catches vanish on leaving** (only the storage chest preserves them)
+- **Ownership**: coins / bait / orders / storage chest / fish collection are shared; backpack and score are per-player. Selling, deliveries and chest opens run through the host-side intent executor with one-LAN-RTT inline feedback
+- **Disconnect**: either side silent for 3s is considered gone; no auto-reconnect — the guest's rod unhooks naturally
+- **Requirements**: both sides must be opened via `https` or `localhost` (browser secure-context rule); AP isolation / guest Wi-Fi networks block direct connections
+- Scope: two-player v1 covers the endless-casual mode
 
-## 安卓壳(Capacitor)
+## Android Shell (Capacitor)
 
-同一份 web 构建(`webDir: dist`)装入安卓壳,横屏锁定:
+The same web build (`webDir: dist`) wrapped in an Android shell, landscape-locked:
 
 ```bash
 pnpm build && npx cap sync android
-cd android && ./gradlew assembleDebug   # 需 JDK 21(Android Studio 自带 JBR)
-# 产物:android/app/build/outputs/apk/debug/app-debug.apk
+cd android && ./gradlew assembleDebug   # requires JDK 21 (Android Studio's bundled JBR)
+# artifact: android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-- 开发回路:`npx cap run android -l`(live reload)
-- 相机与本地网络权限仅服务扫码配对,DataChannel 本身免媒体权限
+- Dev loop: `npx cap run android -l` (live reload)
+- Camera & local-network permissions exist only for QR pairing; the DataChannel itself needs no media permissions
 
-## 素材与字体署名
+## Assets & Font Attribution
 
-全部第三方素材/字体的统一登记处是 **[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)**
-(名称/作者/来源链接/许可逐项列出);许可全文随包存放于 `public/licenses/`(构建时拷入 dist)。
-分许可约定:只收录 CC0 / OFL / MIT 等可再分发素材,禁再分发的不进仓库。
+The single registry for all third-party assets/fonts is **[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)**
+(name / author / source link / license per item); license texts ship in `public/licenses/` (copied into dist at build time).
+Policy: only redistributable licenses (CC0 / OFL / MIT etc.) are collected; non-redistributable assets stay out of the repo.
 
-| 类别 | 内容 | 来源 | 许可 |
+| Category | Content | Source | License |
 | --- | --- | --- | --- |
-| 字体 | Fusion Pixel 12px Proportional SC(npm 自托管,全部 DOM 文本,字号取 12 的整数倍) | TakWolf,<https://github.com/TakWolf/fusion-pixel-font> | OFL-1.1(`public/licenses/Fusion-Pixel-12px-OFL.txt`) |
-| 音效 | 10 个事件音效与环境声:`public/sfx/`(咬钩/抛竿入水/捕获/脱钩/升级/新收录/大满贯/倒计时/脚步/近水水声) | Kenney「Interface Sounds」「Music Jingles」「RPG Audio」;OGA「Fisheefects」(You're Perfect Studio)「30 CC0 SFX loops」(rubberduck) | CC0 1.0 |
-| BGM | 3 轨场景配乐(村舍/河谷/湖畔,循环):`public/sfx/bgm-*.ogg` | OGA:Zane Little Music「Apple Cider」「Flowerbed Fields」;Tsorthan Grove「Harmony in the Mists」 | CC0 1.0 |
-| 场景 | 流水/岸线波纹/草地/行走角色/摊位农夫:`public/sprites/`(16x16 基线) | OGA:InThePixel / Zabin / Syrsly / Flixberry Entertainment;Kenney:Tiny Town / Tiny Dungeon / Tiny Farm(逐项链接见 NOTICES) | CC0 1.0 |
-| UI | 面板/按钮九宫格(DOM 主题,票 #47 选型):`public/ui/kenney-rpg/` | Kenney「UI Pack: RPG Expansion」 | CC0 1.0 |
-| 代码依赖 | 联机配对二维码:编码 `qrcode-generator` + 解码 `jsqr`(票 #76;体积与选型理由见 NOTICES 代码依赖表) | kazuhikoarase / cozmo(逐项链接见 NOTICES) | MIT / Apache-2.0 |
+| Font | Fusion Pixel 12px Proportional SC (npm self-hosted, all DOM text, sized in 12px multiples) | TakWolf, <https://github.com/TakWolf/fusion-pixel-font> | OFL-1.1 (`public/licenses/Fusion-Pixel-12px-OFL.txt`) |
+| SFX | 10 event sounds + ambience: `public/sfx/` (bite hook / cast splash / catch / escape / level-up / new-entry / grand slam / countdown / footsteps / near-water) | Kenney "Interface Sounds", "Music Jingles", "RPG Audio"; OGA "Fisheefects" (You're Perfect Studio), "30 CC0 SFX loops" (rubberduck) | CC0 1.0 |
+| BGM | 3 looping scene tracks (village / river / lakeside): `public/sfx/bgm-*.ogg` | OGA: Zane Little Music "Apple Cider", "Flowerbed Fields"; Tsorthan Grove "Harmony in the Mists" | CC0 1.0 |
+| Scenery | flowing water / shoreline foam / grass / walking character / stall farmer: `public/sprites/` (16x16 baseline) | OGA: InThePixel / Zabin / Syrsly / Flixberry Entertainment; Kenney: Tiny Town / Tiny Dungeon / Tiny Farm (per-item links in NOTICES) | CC0 1.0 |
+| UI | panel/button nine-patch (DOM theme, ticket #47): `public/ui/kenney-rpg/` | Kenney "UI Pack: RPG Expansion" | CC0 1.0 |
+| Code deps | pairing QR codes: encoding `qrcode-generator` + decoding `jsqr` (ticket #76; size & selection rationale in NOTICES) | kazuhikoarase / cozmo (links in NOTICES) | MIT / Apache-2.0 |
 
-- 派生规则与素材管线:`public/sprites/README.md`(场景)、`public/sfx/README.md`(音效甄别留痕)、`public/ui/kenney-rpg/README.md`(九宫格切片契约与令牌草案)
-- 场景切片唯一入口:`src/render/textures.ts`;音效映射:`src/ui/sfxMapping.ts`
-- Fisheefects 为多许可素材(CC-BY 4.0 / OGA-BY 3.0 / CC0),本项目按 CC0 使用,无署名义务,
-  仍按项目惯例在 NOTICES 中署名;鱼精灵等 AI 生成素材不含第三方版权
-
+- Derivation rules & asset pipelines: `public/sprites/README.md` (scenery), `public/sfx/README.md` (SFX vetting trail), `public/ui/kenney-rpg/README.md` (nine-patch slicing contract)
+- Single entry for scene slicing: `src/render/textures.ts`; SFX mapping: `src/ui/sfxMapping.ts`
+- Fisheefects is multi-licensed (CC-BY 4.0 / OGA-BY 3.0 / CC0); this project uses it under CC0 with no attribution obligation,
+  yet credits it in NOTICES by convention; AI-generated sprites (fish etc.) carry no third-party copyright
