@@ -357,3 +357,16 @@
 - **壳内实测结论**:frame 下行 → 客人屏对方区(「● 房主 0 空闲」)+ 远端房主角色渲染在钓位;房主蓄力 → 客人屏状态签「空闲→垂钓中→空闲」实时翻;客人模式/重开入口灰化;secure context ✓。
 - **无头驾驶技巧**:①模拟器 WebView CDP 桥 = `adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>`(`/proc/net/unix` 的 `@` 前缀要剥掉;转发失效先重绑);②playwright `connectOverCDP` 对 Android WebView 握手挂起 → 用裸 CDP WebSocket(node 内置)+ Runtime.evaluate;③合成按键 = `window.dispatchEvent(new KeyboardEvent('keydown',{code}))`(keys Set 在 window 监听,吃合成事件);④**闭环走位**:读 `starryhook:player-position` 存档拿真实坐标逐步修正,盲走不可靠(直行 y=72 撞房体、沿 y=248 西行撞 (392,248) deco,西岸钓位 (408,248) 正路 = 泥路 y≈212 右行再直下);⑤客人粘贴 offer 后**要点「连接」才生成 answer**(状态行文案即提示)。
 - 冒烟脚本 `/tmp/starryhook-79-pair/pair.mjs`(不入库);构建三拍自最终树复产 APK 12MB。
+
+## 安卓热启动(live-reload)排查备忘(2026-12-09,票 #65/#79 回写延伸)
+
+- **`cap run -l` 不起任何 HTTP 服务器**(读 CLI `dist/tasks/run.js` 定谳):它只把
+  `server.url` 注入壳配置并打印提示行,dev 服务必须自己起。默认 URL = 局域网 IP:3000,
+  谁在监听谁应答——本机曾因 api-platform 常驻 `:3000` 导致壳内加载出别人的页面。
+- **正解**(已固化 `scripts/android.sh hot`):自己起 `vite --host 127.0.0.1 --port 4175`
+  → `adb reverse tcp:4175 tcp:4175` → `cap run android -l --host localhost --port 4175
+  --forwardPorts 4175:4175 --target-name "Medium Phone API 36.1"`。
+- 三个连带坑:①vite 默认 host `localhost` 在 macOS 被 node 解析成 ::1(仅 IPv6),
+  而 adb reverse 拨 127.0.0.1 → 隧道到宿主侧扑空,必须显式 127.0.0.1;②localhost
+  URL 天然安全上下文,热更模式里双人联机也可测;③`--target-name` 用**显示名**
+  「Medium Phone API 36.1」(非 AVD id),可跳过交互式设备选择。
