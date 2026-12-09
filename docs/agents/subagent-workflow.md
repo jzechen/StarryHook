@@ -54,6 +54,6 @@ merger:
 
 - 整合分支按 effort 命名(如 `world-v2`、`ui-polish-2`),基于当时主线开出;
   全部票合并并 review 修复后,由人决定推 origin / 合回主线。
-- 跨票事实写仓库外的共享笔记(当前:
-  `/Users/jzechen/work/ts/StarryHook-spec-notes/01-integration-seams.md`);
-  实现完成后回写「实施结果回写」节——下一张简报只给指针,不抄内容。
+- 跨票事实写共享笔记 `docs/notes/integration-seams.md`(2026-12-09 起随仓库版本
+  控制,原仓库外路径已废弃);实现完成后回写「实施结果回写」节——下一张简报只
+  给指针,不抄内容。票级细节单源 = 票面关票决议,笔记只留跨票接缝。
