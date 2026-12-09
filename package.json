@@ -11,7 +11,10 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "gen:bobber-atlas": "node scripts/generate-bobber-atlas.mjs",
-    "gen:fish-atlas": "node scripts/generate-fish-atlas.mjs"
+    "gen:fish-atlas": "node scripts/generate-fish-atlas.mjs",
+    "android:build": "sh scripts/android.sh build",
+    "android:hot": "sh scripts/android.sh hot",
+    "android:install": "sh scripts/android.sh install"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.3",
