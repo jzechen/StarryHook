@@ -13,7 +13,9 @@ case "$1" in
     ;;
   hot)
     # live-reload 开发回路(模拟器需已启动;源码改动即时热更,Ctrl+C 停)
-    pnpm exec cap run android -l
+    # --port 钉死 4175:Capacitor 默认 3000 会撞机器上其它项目的 dev 服务
+    # (实例:api-platform 常驻 :3000,壳内 WebView 曾被指过去加载出别人的页面)
+    pnpm exec cap run android -l --port 4175
     ;;
   install)
     # 快装启动:已构建的 APK 装进模拟器并拉起(需先跑过 build)
