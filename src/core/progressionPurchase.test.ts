@@ -10,7 +10,7 @@ describe('竿表与饵表调参叶(接缝:配置)', () => {
       expect(rod.price).toBeGreaterThanOrEqual(0)
     }
     for (let i = 1; i < RODS.length; i += 1) {
-      expect(RODS[i].price).toBeGreaterThanOrEqual(RODS[i - 1].price)
+      expect(RODS[i]!.price).toBeGreaterThanOrEqual(RODS[i - 1]!.price)
     }
   })
 

@@ -28,7 +28,8 @@ function xpNeed(level: number): number {
 
 /** 由等级推导当前竿:解锁等级 ≤ 当前等级的最高档 */
 function rodForLevel(level: number): RodDef {
-  let found = RODS[0]
+  // 竿表非空且首位为竹竿(config.test 契约钉定;shopPanel/worldMirror 同款断言)
+  let found = RODS[0]!
   for (const rod of RODS) {
     if (rod.unlockLevel <= level && rod.unlockLevel > found.unlockLevel) found = rod
   }

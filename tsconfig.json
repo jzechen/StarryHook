@@ -11,6 +11,8 @@
     "moduleDetection": "force",
     "noEmit": true,
     "strict": true,
+    // 2026-12-08 retro 采纳——未裁决索引在类型面直接红，先例：联机 review N7 `WORLD_MAPS[mapId].objects`
+    "noUncheckedIndexedAccess": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true

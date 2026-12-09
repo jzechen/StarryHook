@@ -86,7 +86,7 @@ describe('出鱼权重修正引擎(接缝:computePoolWeights)', () => {
     ;[3.8, 0, 5.5, 44.4, 11.1].forEach((v, i) => expect(w1[i]).toBeCloseTo(v, 10))
     // 方向:难度 5 的放大倍率(5.5/1)高于难度 1 的(1.9/1)
     const w0 = computePoolWeights(SYNTH, SYNTH_POOL, e, 0)
-    expect(w1[2] / w0[2]).toBeGreaterThan(w1[0] / w0[0])
+    expect(w1[2]! / w0[2]!).toBeGreaterThan(w1[0]! / w0[0]!)
   })
 
   it('多修正叠加 = 各维倍率连乘,与施加次序无关(乘法交换)', () => {
@@ -131,9 +131,9 @@ describe('浓饵修正入参(票 #21:第 5 参 richBait,难鱼权重提升)', ()
     const e = env({ season: 'winter', daylight: 'night' })
     const plain = computePoolWeights(SYNTH, SYNTH_POOL, e, 0)
     const rich = computePoolWeights(SYNTH, SYNTH_POOL, e, 0, true)
-    expect(rich[2] / plain[2]).toBeCloseTo(2, 10) // 丙 d5:×2.0
-    expect(rich[0] / plain[0]).toBeCloseTo(1.2, 10) // 甲 d1:×1.2
-    expect(rich[2] / plain[2]).toBeGreaterThan(rich[0] / plain[0])
+    expect(rich[2]! / plain[2]!).toBeCloseTo(2, 10) // 丙 d5:×2.0
+    expect(rich[0]! / plain[0]!).toBeCloseTo(1.2, 10) // 甲 d1:×1.2
+    expect(rich[2]! / plain[2]!).toBeGreaterThan(rich[0]! / plain[0]!)
     // 任意可达鱼(现行权重 > 0)在浓饵下仍 > 0,且权重不降
     plain.forEach((w, i) => {
       if (w > 0) {
@@ -305,7 +305,7 @@ describe('守护:真实数据环境穷举(4 季 × 2 昼夜 × 2 天气 × 3 水
       const e = { area: 'pond' as const, season, daylight, weather }
       const full = computePoolWeights(FISH, baseOf('pond'), e, 1)
       const light = computePoolWeights(FISH, baseOf('pond'), e, 0)
-      const share = (w: number[]) => w[stIndex] / w.reduce((a, b) => a + b, 0)
+      const share = (w: number[]) => w[stIndex]! / w.reduce((a, b) => a + b, 0)
       expect(share(full), `${season}/${daylight}/${weather}`).toBeGreaterThan(share(light))
     }
   })
@@ -372,7 +372,7 @@ describe('守护:浓饵生效下的环境穷举(票 #21,96 组合 × richBait=tr
       const e = { area: 'pond' as const, season, daylight, weather }
       const plain = computePoolWeights(FISH, baseOf('pond'), e, 0)
       const rich = computePoolWeights(FISH, baseOf('pond'), e, 0, true)
-      const share = (w: number[]) => w[stIndex] / w.reduce((a, b) => a + b, 0)
+      const share = (w: number[]) => w[stIndex]! / w.reduce((a, b) => a + b, 0)
       expect(share(rich), `${season}/${daylight}/${weather}`).toBeGreaterThan(share(plain))
     }
   })

@@ -830,7 +830,8 @@ export class WorldScene {
         const barPixH = bar.height * innerH
         const barTop = innerY + innerH - (mg.barY + bar.height) * innerH
         this.remoteMgBar.clear().roundRect(innerX, barTop, innerW, barPixH, 2).fill({ color: 0x6ee06e, alpha: 0.85 })
-        const fishFrames = this.textures.fishFrames[rv.fish.id]
+        // 鱼种 id 恒在图集目录(FISH 行序契约,生成管线契约测试钉定)
+        const fishFrames = this.textures.fishFrames[rv.fish.id]!
         this.remoteMgFishSprite.texture = fishFrames[Math.floor(t / FISH_FRAME_PERIOD) % FISH_FRAME_COUNT]!
         this.remoteMgFishSprite.position.set(trackX + trackW / 2, innerY + innerH - mg.fishY * innerH)
         // 进度条(镜像:本机在轨道左,远端在轨道右——都朝屏幕中心)
@@ -997,7 +998,7 @@ export class WorldScene {
       this.mgBar.clear().roundRect(innerX, barTop, innerW, barPixH, 2).fill({ color: 0x6ee06e, alpha: 0.85 })
 
       // 鱼精灵:按场上鱼种取贴图(票 #53 行序契约从鱼形改鱼种),2 帧按周期交替(挣扎摆尾);配色来自贴图本身
-      const fishFrames = this.textures.fishFrames[core.fish.id]
+      const fishFrames = this.textures.fishFrames[core.fish.id]!
       this.mgFishSprite.texture = fishFrames[Math.floor(t / FISH_FRAME_PERIOD) % FISH_FRAME_COUNT]!
       this.mgFishSprite.position.set(trackX + trackW / 2, innerY + innerH - mg.fishY * innerH)
 

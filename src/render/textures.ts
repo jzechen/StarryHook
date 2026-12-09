@@ -102,6 +102,16 @@ function sliceGrid(
   )
 }
 
+/**
+ * 图集行序契约断言:行缺失 = 图集行数与行序表失配(素材再生成与行序表脱节),
+ * 加载期即抛错挡在启动,而不是渲染期错帧/取 undefined(先例:fishRows[index]!)。
+ */
+function atlasRow(rows: Texture[][], index: number): Texture[] {
+  const row = rows[index]
+  if (row === undefined) throw new Error(`场景图集:第 ${index} 行缺失(图集与行序表失配)`)
+  return row
+}
+
 /** packed 表 tile id → 帧矩形(12 列行优先:tile_N = (N÷12, N%12),票 #26 编号表) */
 function chestFrame(tileId: number): Rectangle {
   return new Rectangle((tileId % 12) * TILE, Math.floor(tileId / 12) * TILE, TILE, TILE)
@@ -130,9 +140,19 @@ export async function loadSceneTextures(): Promise<SceneTextures> {
     waterFrames: sliceStrip(flow.source, WATER_FRAME_COUNT, TILE, TILE),
     grassTile: slice(grass.source, new Rectangle(0, 0, TILE, TILE)),
     // 行序与素材表一致:上/右/下/左(土侧朝外,泡沫朝水内)
-    waveFrames: { top: waveRows[0], right: waveRows[1], bottom: waveRows[2], left: waveRows[3] },
+    waveFrames: {
+      top: atlasRow(waveRows, 0),
+      right: atlasRow(waveRows, 1),
+      bottom: atlasRow(waveRows, 2),
+      left: atlasRow(waveRows, 3),
+    },
     // 行序与素材表一致:下/上/左/右
-    playerFrames: { down: charRows[0], up: charRows[1], left: charRows[2], right: charRows[3] },
+    playerFrames: {
+      down: atlasRow(charRows, 0),
+      up: atlasRow(charRows, 1),
+      left: atlasRow(charRows, 2),
+      right: atlasRow(charRows, 3),
+    },
     // Kenney packed 表:12 列 × 11 行行优先切片,下标 = tile id(地图 gid − firstGid)
     townTiles: sliceGrid(town.source, TOWN_TILE_COUNT / TOWN_COLUMNS, TOWN_COLUMNS, TILE, TILE).flat(),
     // 宝箱两态帧(票 #41):Tiny Dungeon packed 表按同一 12 列行优先编号取格
