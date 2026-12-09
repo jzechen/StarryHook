@@ -1,6 +1,6 @@
 # StarryHook
 
-类星露谷的独立钓鱼小游戏(浏览器,TypeScript + PixiJS)。
+类星露谷的独立钓鱼小游戏(浏览器,TypeScript + PixiJS),支持**双人本地联机**(P2P,无互联网服务器)与**安卓壳**运行。
 
 ## 开发
 
@@ -13,7 +13,30 @@ pnpm build    # 类型检查 + 生产构建
 
 - 调参:手感参数集中在 `src/config.ts`,Vite 热更即时生效
 - 复现:`http://localhost:5173/?seed=123` 可复现一整局随机序列
-- 术语:见 `GLOSSARY.md`;技术决策:见 `docs/adr/`
+- 术语:见 `GLOSSARY.md`;技术决策:见 `docs/adr/`;跨票接缝:见 `docs/notes/integration-seams.md`
+
+## 双人联机(本地 P2P)
+
+顶栏「联机」→ 一端**创建房间**(房主)、另一端**加入房间**(客人),同一 Wi-Fi 下经 WebRTC DataChannel 直连,零账号零服务器:
+
+- **配对**:双向扫码(默认)或配对码复制粘贴(回退);配对超时/版本不符/房间已满均有明确提示
+- **权威**:房主权威模拟(经济/图鉴/订单/世界),客人本地模拟自己的移动;客人是临时角色——零存档,等级/竿档镜像房主,**离场未寄存的渔获即散**(寄存储物箱才可保留)
+- **归属**:金币/鱼饵/订单/储物箱/图鉴共享,背包与得分分属;售鱼/交付/开箱经房主侧意图执行器,行内反馈带一个局域网 RTT
+- **断线**:任一侧 3s 静默判死,不自动重连;客人的竿停喂输入自然脱钩
+- 前提:两端须以 `https` 或 `localhost` 打开(浏览器安全上下文要求);AP 隔离/访客 Wi-Fi 下无法直连
+
+## 安卓壳(Capacitor)
+
+同一份 web 构建(`webDir: dist`)装入安卓壳,横屏锁定:
+
+```bash
+pnpm build && npx cap sync android
+cd android && ./gradlew assembleDebug   # 需 JDK 21(Android Studio 自带 JBR)
+# 产物:android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+- 开发回路:`npx cap run android -l`(live reload)
+- 相机与本地网络权限仅服务扫码配对,DataChannel 本身免媒体权限
 
 ## 素材与字体署名
 
