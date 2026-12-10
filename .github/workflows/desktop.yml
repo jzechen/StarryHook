@@ -146,7 +146,10 @@ jobs:
       - name: Guard tag 与 tauri.conf 版本一致
         run: |
           conf=$(jq -r .version src-tauri/tauri.conf.json)
-          [ "${GITHUB_REF_NAME#v}" = "$conf" ] || { echo "tag $GITHUB_REF_NAME 与 tauri.conf version $conf 不一致"; exit 1; }
+          # 只比对版本核(v0.1.0-rc.1 的核 = 0.1.0,semver 预发布后缀放行);
+          # 首跑教训:v0.1.0-shell-test 整串比对被正确拦下,守门按核放宽
+          tag="${GITHUB_REF_NAME#v}"; core="${tag%%-*}"
+          [ "$core" = "$conf" ] || { echo "tag $GITHUB_REF_NAME(核 $core)与 tauri.conf version $conf 不一致"; exit 1; }
 
       - uses: actions/download-artifact@v4
         with:
