@@ -69,6 +69,10 @@ pnpm desktop:install # 打开已构建 .app
 - 开发回路:`pnpm desktop:hot`(`tauri dev` + vite HMR;webview 与宿主同机,无需隧道)
 - 首次 Rust 编译较慢;Windows/Linux 打包留待 CI 环节(本机未验证)
 
+### 下载桌面发布包
+
+打 tag 的版本会发布到 [GitHub Releases](https://github.com/jzechen/StarryHook/releases):macOS `.dmg`(Apple Silicon)、Windows `.exe`(NSIS 安装器)/ `.msi`、Linux `.AppImage` / `.deb` / `.rpm`。产物**未签名**——首启会有一次系统提示:macOS Gatekeeper → 右键 App → 打开(或「系统设置 → 隐私与安全性 → 仍要打开」);Windows SmartScreen →「更多信息」→「仍要运行」。
+
 ## 素材与字体署名
 
 全部第三方素材/字体的统一登记处是 **[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)**

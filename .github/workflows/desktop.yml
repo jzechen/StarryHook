@@ -129,3 +129,40 @@ jobs:
             src-tauri/target/release/bundle/appimage/*.AppImage
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/rpm/*.rpm
+
+  release:
+    # 仅 tag 触发(spec #86 故事 4/5):汇总三平台产物建 GitHub Release;
+    # workflow_dispatch 试跑通道只进 artifacts,不进本 job——版本列表不被试跑污染。
+    # 产物发布用 softprops(手写理由同矩阵 job:build/smoke/upload 三段要分离,
+    # tauri-action 的 build+release 捆绑不适用)。
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: release-matrix
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Guard tag 与 tauri.conf 版本一致
+        run: |
+          conf=$(jq -r .version src-tauri/tauri.conf.json)
+          # 只比对版本核(v0.1.0-rc.1 的核 = 0.1.0,semver 预发布后缀放行);
+          # 首跑教训:v0.1.0-shell-test 整串比对被正确拦下,守门按核放宽
+          tag="${GITHUB_REF_NAME#v}"; core="${tag%%-*}"
+          [ "$core" = "$conf" ] || { echo "tag $GITHUB_REF_NAME(核 $core)与 tauri.conf version $conf 不一致"; exit 1; }
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/**/*.dmg
+            dist/**/*.exe
+            dist/**/*.msi
+            dist/**/*.AppImage
+            dist/**/*.deb
+            dist/**/*.rpm
