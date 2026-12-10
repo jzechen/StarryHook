@@ -69,9 +69,12 @@ pnpm desktop:install # 打开已构建 .app
 - 开发回路:`pnpm desktop:hot`(`tauri dev` + vite HMR;webview 与宿主同机,无需隧道)
 - 首次 Rust 编译较慢;Windows/Linux 打包留待 CI 环节(本机未验证)
 
-### 下载桌面发布包
+### 下载发布包(桌面与移动端)
 
-打 tag 的版本会发布到 [GitHub Releases](https://github.com/jzechen/StarryHook/releases):macOS `.dmg`(Apple Silicon)、Windows `.exe`(NSIS 安装器)/ `.msi`、Linux `.AppImage` / `.deb` / `.rpm`。产物**未签名**——首启会有一次系统提示:macOS Gatekeeper → 右键 App → 打开(或「系统设置 → 隐私与安全性 → 仍要打开」);Windows SmartScreen →「更多信息」→「仍要运行」。
+打 tag 的版本会发布到 [GitHub Releases](https://github.com/jzechen/StarryHook/releases):macOS `.dmg`(Apple Silicon)、Windows `.exe`(NSIS 安装器)/ `.msi`、Linux `.AppImage` / `.deb` / `.rpm`、Android debug `.apk`、iOS 未签名 `.ipa`。产物**未签名**——首启会有一次系统提示:macOS Gatekeeper → 右键 App → 打开(或「系统设置 → 隐私与安全性 → 仍要打开」);Windows SmartScreen →「更多信息」→「仍要运行」;Android → 允许文件管理器「安装未知应用」。
+
+- **Android `.apk`** 是 debug 包:允许未知来源后即可安装,无需 Play 服务。
+- **iOS `.ipa` 未签名**:点按无法直接安装,只能侧载——用你自己的 Apple ID 经 [AltStore](https://altstore.io/) 或 [Sideloadly](https://sideloadly.io/) 重签(免费账号 7 天一轮);正式签名分发等 Apple Developer 账号。
 
 ## 素材与字体署名
 
