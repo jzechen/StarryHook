@@ -17,7 +17,10 @@
     "android:install": "sh scripts/android.sh install",
     "ios:build": "sh scripts/ios.sh build",
     "ios:hot": "sh scripts/ios.sh hot",
-    "ios:install": "sh scripts/ios.sh install"
+    "ios:install": "sh scripts/ios.sh install",
+    "desktop:build": "sh scripts/desktop.sh build",
+    "desktop:hot": "sh scripts/desktop.sh hot",
+    "desktop:install": "sh scripts/desktop.sh install"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.3",
@@ -31,6 +34,7 @@
   "devDependencies": {
     "@capacitor/assets": "^4.0.0",
     "@capacitor/cli": "^8.6.3",
+    "@tauri-apps/cli": "^2.13.0",
     "@types/node": "^26.6.10",
     "typescript": "~5.9.2",
     "vite": "^7.1.0",
