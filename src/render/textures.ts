@@ -30,6 +30,33 @@ import { FISH_FRAME_COUNT, FISH_FRAME_SIZE } from './fishAtlas'
 /** 逻辑分辨率下的 tile 边长(像素) */
 export const TILE = 16
 
+// iOS 壳(WKWebView)环境适配(票 #82 实测定谳):Pixi 的 path 工具 isUrl 只认
+// http(s)(/lib/utils/path.js),自定义 scheme(capacitor://)下 isUrl 判假,
+// rootname 走 getProtocol 分支丢掉 host——根相对路径 /sprites/x.png 被 toAbsolute
+// 解析成 capacitor://sprites/x.png(无 host),fetch 全数 TypeError: Load failed,
+// 且因并发表现为「每次挂不同的文件」。web(http/https)与安卓壳(androidScheme
+// https)不受影响。正解 = 自定义 scheme 下给 Assets 喂全量 URL(isAbsolute 判真,
+// 原样透传);另关 preferWorkers(worker 内 fetch capacitor:// 不可路由,双保险)。
+// 实现注记:preferences 必须进 Assets.init(解析器注册发生在 init 期,模块顶层
+// setPreferences 先于注册执行会被吞掉,#82 实测定谳)。textures.ts 是全仓唯一的
+// Assets 消费方,故用模块旗标自管 init 恰好一次。
+const CUSTOM_SCHEME = typeof location !== 'undefined' && location.protocol !== 'http:' && location.protocol !== 'https:'
+
+/** 根相对素材路径 → Assets.load 可用 URL(自定义 scheme 下补全量,web/安卓原样) */
+function assetUrl(path: string): string {
+  return CUSTOM_SCHEME ? `${location.origin}${path}` : path
+}
+
+let assetsInitialized: Promise<void> | null = null
+
+/** 首次加载前初始化 Pixi Assets(iOS 自定义 scheme 下关 worker,见上注) */
+function initAssets(): Promise<void> {
+  assetsInitialized ||= (async () => {
+    await Assets.init(CUSTOM_SCHEME ? { preferences: { preferWorkers: false } } : {})
+  })()
+  return assetsInitialized
+}
+
 /** 流水条帧数(water-flow.png 208×16) */
 export const WATER_FRAME_COUNT = 13
 /** 岸线波纹帧数(shoreline-waves.png 单边 8 帧) */
@@ -119,16 +146,18 @@ function chestFrame(tileId: number): Rectangle {
 
 /** 加载并切片全部场景素材;main 启动时 await 一次,把结果注入场景(WorldScene) */
 export async function loadSceneTextures(): Promise<SceneTextures> {
+  // 解析器注册发生在 Assets.init 期,preferences 必须随 init 走(见文件头注记)
+  await initAssets()
   const [flow, waveSheet, grass, chars, town, dungeon, farmer, props, fishAtlas] = await Promise.all([
-    Assets.load<Texture>('/sprites/water-flow.png'),
-    Assets.load<Texture>('/sprites/shoreline-waves.png'),
-    Assets.load<Texture>('/sprites/grass.png'),
-    Assets.load<Texture>('/sprites/character.png'),
-    Assets.load<Texture>('/sprites/tiny-town.png'),
-    Assets.load<Texture>('/sprites/tiny-dungeon.png'),
-    Assets.load<Texture>('/sprites/farmer.png'),
-    Assets.load<Texture>('/sprites/scene-atlas.png'),
-    Assets.load<Texture>('/sprites/fish-atlas.png'),
+    Assets.load<Texture>(assetUrl('/sprites/water-flow.png')),
+    Assets.load<Texture>(assetUrl('/sprites/shoreline-waves.png')),
+    Assets.load<Texture>(assetUrl('/sprites/grass.png')),
+    Assets.load<Texture>(assetUrl('/sprites/character.png')),
+    Assets.load<Texture>(assetUrl('/sprites/tiny-town.png')),
+    Assets.load<Texture>(assetUrl('/sprites/tiny-dungeon.png')),
+    Assets.load<Texture>(assetUrl('/sprites/farmer.png')),
+    Assets.load<Texture>(assetUrl('/sprites/scene-atlas.png')),
+    Assets.load<Texture>(assetUrl('/sprites/fish-atlas.png')),
   ])
   const waveRows = sliceGrid(waveSheet.source, 4, WAVE_FRAME_COUNT, TILE, TILE)
   const charRows = sliceGrid(chars.source, 4, PLAYER_FRAME_COUNT, TILE, TILE)
