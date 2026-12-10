@@ -99,16 +99,31 @@ export function createSignalServer({ log = () => {} } = {}) {
   }
 }
 
-/** 编排核心:拉起产物 → 超时内断言 ok=1。三条出口(ok / fail / timeout)都杀子进程;监听器生命周期归调用方 */
+/** 编排核心:拉起产物 → 超时内断言 ok=1。四条出口(ok / fail / spawn-error|提前退出 / timeout)都杀子进程;监听器生命周期归调用方 */
 export async function runSmoke({ platform, root, timeoutMs = 30000, signalServer, spawnApp }) {
   const server = signalServer
   let child = null
+  // 事件侧出口经此转发;settle 后置 noop,kill 收尾的 exit 事件不得二次结算
+  let settleFromEvent = () => {}
   try {
     child = await spawnApp(resolveAppPath(platform, root))
     if (typeof child?.on === 'function') {
-      child.on('error', () => {}) // 拉起失败(ENOENT 等)无上报可收 → 走超时出口,吞掉 error 噪声防崩 harness
+      // 拉起失败(ENOENT/缺 ELF loader)或进程早退:code-review 修复——不再静默
+      // 等满超时零诊断,收到上报前即时 fail 并带原因
+      child.on('error', err => {
+        settleFromEvent({ status: 'fail', proto: null, fail: `spawn-error:${err instanceof Error ? err.message : String(err)}` })
+      })
+      child.on('exit', code => {
+        settleFromEvent({ status: 'fail', proto: null, fail: `app 提前退出 code=${code},未收到上报` })
+      })
     }
     const outcome = await new Promise(done => {
+      const settle = value => {
+        clearTimeout(timer)
+        server.offReport(check)
+        settleFromEvent = () => {}
+        done(value)
+      }
       const timer = setTimeout(() => settle({ status: 'timeout', proto: null, fail: null }), timeoutMs)
       const check = () => {
         const okReport = server.reports.find(r => r.ok)
@@ -116,11 +131,7 @@ export async function runSmoke({ platform, root, timeoutMs = 30000, signalServer
         if (okReport) settle({ status: 'ok', proto: okReport.proto, fail: null })
         else if (failReport) settle({ status: 'fail', proto: failReport.proto, fail: failReport.fail })
       }
-      const settle = value => {
-        clearTimeout(timer)
-        server.offReport(check)
-        done(value)
-      }
+      settleFromEvent = settle
       server.onReport(check)
       check()
     })

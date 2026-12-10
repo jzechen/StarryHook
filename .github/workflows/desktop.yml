@@ -53,7 +53,9 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - run: pnpm exec tauri build
+      # 编译门只关心 Rust 壳可编译;--no-bundle 跳过 deb/rpm/AppImage 打包
+      # (省 CI 分钟数与 linuxdeploy 下载,code-review 修复 #7)
+      - run: pnpm exec tauri build --no-bundle
 
   release-matrix:
     # 全矩阵构建+冒烟(dispatch 试跑 / tag 出包);PR 不进本 job
@@ -102,6 +104,11 @@ jobs:
 
       # 签名插入点(ADR 0003):账号资产到位后,macOS 公证 / Windows 签名步骤接在这里
 
+      # 重建干净产物再上传(code-review 修复 #3):冒烟用的构建带着探针 env,
+      # 发布产物必须回归零行为契约——Rust 增量无重编,仅 vite 重打 + 重打包,代价小
+      - name: Rebuild clean
+        run: pnpm exec tauri build
+
       - name: Smoke (macos/windows)
         if: matrix.os != 'ubuntu-latest'
         env:
@@ -135,7 +142,7 @@ jobs:
     # workflow_dispatch 试跑通道只进 artifacts,不进本 job——版本列表不被试跑污染。
     # 产物发布用 softprops(手写理由同矩阵 job:build/smoke/upload 三段要分离,
     # tauri-action 的 build+release 捆绑不适用)。
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: release-matrix
     runs-on: ubuntu-latest
     permissions:
@@ -146,10 +153,11 @@ jobs:
       - name: Guard tag 与 tauri.conf 版本一致
         run: |
           conf=$(jq -r .version src-tauri/tauri.conf.json)
-          # 只比对版本核(v0.1.0-rc.1 的核 = 0.1.0,semver 预发布后缀放行);
-          # 首跑教训:v0.1.0-shell-test 整串比对被正确拦下,守门按核放宽
-          tag="${GITHUB_REF_NAME#v}"; core="${tag%%-*}"
-          [ "$core" = "$conf" ] || { echo "tag $GITHUB_REF_NAME(核 $core)与 tauri.conf version $conf 不一致"; exit 1; }
+          # semver 形态守门(code-review 修复 #6):v + 版本核 + 可选预发布后缀,
+          # 后缀字符集收紧——防 v0.1.0-任意杂串 tag 污染 Release;核不符仍拦
+          if ! [[ "$GITHUB_REF_NAME" =~ ^v${conf}(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "tag $GITHUB_REF_NAME 不匹配 v$conf(-预发布后缀)形态"; exit 1
+          fi
 
       - uses: actions/download-artifact@v4
         with:

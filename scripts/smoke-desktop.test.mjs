@@ -76,7 +76,9 @@ describe('信号监听器(createSignalServer,接缝:HTTP 收上报)', () => {
       fetch(`${server.url('tauri:')}&ok=1`),
     ])
     await server.received(2)
-    expect(server.reports.map(r => r.ok)).toEqual([false, true])
+    // 两条并发 loopback 连接的到达序不保证(code-review 修复:按到达序断言是竞态),
+    // 断言对象 = 无序多重集
+    expect([...server.reports].map(r => r.ok).sort()).toEqual([false, true])
   })
 })
 
