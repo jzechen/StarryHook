@@ -1430,6 +1430,20 @@ async function main(): Promise<void> {
   })
 }
 
-main().catch(err => {
-  document.body.textContent = `启动失败:${err instanceof Error ? err.message : String(err)}`
-})
+// —— boot 信号缝(票 #87,spec #86):启动成功/失败各向 VITE_BOOT_SIGNAL_URL ——
+// 上报一次(GET:proto 与 ok/fail 错误摘要),CI 冒烟 harness
+// (scripts/smoke-desktop.mjs)据此断言「打包产物启动到可玩态」。
+// 零行为契约:该变量仅 CI 构建期注入,正常构建未注入时短路返回——
+// 不 fetch、零网络行为;上报自身失败静默吞掉,不得反噬启动路径。
+const bootSignalUrl = import.meta.env.VITE_BOOT_SIGNAL_URL
+const bootSignal = (query: string): void => {
+  if (!bootSignalUrl) return
+  fetch(`${bootSignalUrl}?${query}`).catch(() => {})
+}
+
+main()
+  .then(() => bootSignal(`proto=${location.protocol}&ok=1`))
+  .catch(err => {
+    bootSignal(`proto=${location.protocol}&fail=${encodeURIComponent(err instanceof Error ? err.message : String(err))}`)
+    document.body.textContent = `启动失败:${err instanceof Error ? err.message : String(err)}`
+  })
