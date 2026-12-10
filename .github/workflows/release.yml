@@ -210,6 +210,13 @@ jobs:
 
       # Android keystore 签名插入点(ADR 0003):release 管线票接入处
 
+      # KVM 权限:runner 有 /dev/kvm 但用户组无权限(ProbeKVM 报错),标准修法
+      - name: Enable KVM group perms
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
       # 模拟器冒烟:adb reverse 打隧道(android.sh hot 同款),监听器断言 ok=1。
       # disable-linux-hw-accel: false——runner 有 /dev/kvm,action 的 auto 误判成
       # accel off 纯软模拟导致 boot 超时(首跑 48493975142 教训)
