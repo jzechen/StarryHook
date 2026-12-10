@@ -69,6 +69,10 @@ pnpm desktop:install # open the built .app
 - Dev loop: `pnpm desktop:hot` (`tauri dev` + vite HMR; same-host webview, no tunneling)
 - First Rust compile takes a while; Windows/Linux packaging is a later CI step (not machine-verified here)
 
+### Downloading releases (desktop)
+
+Tagged versions publish installers to [GitHub Releases](https://github.com/jzechen/StarryHook/releases): macOS `.dmg` (Apple Silicon), Windows `.exe` (NSIS setup) / `.msi`, Linux `.AppImage` / `.deb` / `.rpm`. Builds are **unsigned** — expect one system prompt on first launch: macOS Gatekeeper → right-click the app → Open (or System Settings → Privacy & Security → "Open Anyway"); Windows SmartScreen → "More info" → "Run anyway".
+
 ## Assets & Font Attribution
 
 The single registry for all third-party assets/fonts is **[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)**
