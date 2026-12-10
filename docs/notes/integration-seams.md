@@ -404,3 +404,25 @@
   信任证书/同 Wi-Fi 联机)、GUI Simulator 或真机触控/手势细验(无头 simctl 无
   输入注入;触控层 UI 已确认按 pointer:coarse 正确构造)。Windows/Linux 桌面
   打包归 #83 后续 CI。
+
+## #83 桌面壳(Tauri v2)实施结果回写(2026-12-10,desktop-shell@6d11318,并入 shell-ios-desktop)
+
+- **Pixi isUrl 根因(#82)跨 scheme 通用**:`tauri://` 自定义协议(WKURLSchemeHandler,
+  release 内嵌 frontendDist)与 capacitor:// 同病同治——#82 的 assetUrl
+  (自定义 scheme 下喂全量 URL)对两端一次性生效,无桌面侧专属补丁。
+- **无头验证技巧**(锁屏/Mac 不可视时):main.ts 临时探针
+  `main().then(() => fetch('http://127.0.0.1:9911/boot?proto='+location.protocol))`
+  + 本地 node 监听器收请求——release 壳实收 `proto=tauri:&ok=1` 证明 webview
+  建窗、内嵌页加载、全部素材解码通过;dev 循环同法收 `proto=http:&ok=1`,
+  改 hud.ts 后探针再触发 = HMR 端到端。探针已删,手法留痕备复用。
+- **三拍差异与理由**:desktop.sh build/hot 不自管 vite——Tauri 把 web 构建
+  (beforeBuildCommand)与 dev 服务(beforeDevCommand)收编进自己管线,子进程
+  生命周期退出即收摊,脚本无需 trap;端口 4175 + host 127.0.0.1 钉端口纪律延续。
+- **配置落位**:identifier com.starryhook.game(与 Capacitor appId 一致);
+  窗口 1024x576 min 640x360 居中(游戏 16:9);CSP null(纯前端无 IPC,默认拒绝面
+  已最小);图标 tauri icon 自 assets/logo.svg(仍占位);tauri-plugin-log 仅 debug。
+- **冒烟**:release .app 17.5MB / .dmg 10.4MB;tauri dev 增量编译快(共享缓存)。
+  **人类环节**:锁屏下 macOS 窗口视觉细验(截图被锁屏挡,进程/探针已证)、
+  公证与签名(Apple Developer)、Windows/Linux 交叉构建(CI 环节)。
+- **锁屏运维注意**:screencapture 全黑 ≠ 应用故障,先 `caffeinate -u -t 3` 唤醒
+  再截;若机器锁着,视觉验证转人工(见上)。
