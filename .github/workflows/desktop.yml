@@ -125,6 +125,14 @@ jobs:
       - name: Rebuild clean
         run: pnpm exec tauri build
 
+      - name: Assert probe-free dist
+        # 产物级门禁(retro C2):零行为契约不能只靠步骤顺序——上一轮 Rebuild
+        # clean 被错插到 Smoke 前时,顺序失误是静默的。clean rebuild 产出的
+        # dist 即打包进产物之源,grep 即断言
+        shell: bash
+        run: |
+          ! grep -rq "127.0.0.1:9911" dist/
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
