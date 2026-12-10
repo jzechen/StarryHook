@@ -14,6 +14,8 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 
 - **本机 gh 2.83.2 勘误**:`gh issue edit` 不支持 `--json`;认领等写操作后用
   `gh issue view <n> --json assignees --jq '[.assignees[].login]'` 复核。
+- **本机 gh 2.83.2 勘误**:`gh issue create` 不支持 `--jq`;输出为创建的
+  URL,票号取 `${url##*/}`(2026-12-10 票 #87/#88 发布时踩到)。
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 

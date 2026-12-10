@@ -1,4 +1,4 @@
-import { Application } from 'pixi.js'
+import { Application, UPDATE_PRIORITY } from 'pixi.js'
 // 像素字体自托管(spec #12):fontsource 纯 CSS + woff2,Vite 负责打包与按需加载。
 // font-display: swap → 首帧可能以系统字体闪现再切换(轻微 FOUT,票面接受);
 // 不做预载:该包为单文件全量中文字集(woff2 约 600KB),预载会挤占首屏关键资源
@@ -1428,8 +1428,29 @@ async function main(): Promise<void> {
     // 已连接会话不受面板开合影响(收起 ≠ 断开)
     netPanel.update(core)
   })
+
+  // boot ok 信号挂「首帧渲染沿」(票 #87,code-review 修复):main() resolve ≠
+  // 首帧已渲染——首帧 tick 崩溃/黑屏(WebKitGTK 合成器典型死法)不能报 ok;
+  // LOW 优先级 = 排在 Pixi 渲染监听(同为 LOW)之后,渲染真跑过才上报
+  app.ticker.addOnce(
+    () => bootSignal(`proto=${location.protocol}&ok=1`),
+    undefined,
+    UPDATE_PRIORITY.LOW,
+  )
+}
+
+// —— boot 信号缝(票 #87,spec #86):启动成功/失败各向 VITE_BOOT_SIGNAL_URL ——
+// 上报一次(GET:proto 与 ok/fail 错误摘要),CI 冒烟 harness
+// (scripts/smoke-desktop.mjs)据此断言「打包产物启动到可玩态」。
+// 零行为契约:该变量仅 CI 构建期注入,正常构建未注入时短路返回——
+// 不 fetch、零网络行为;上报自身失败静默吞掉,不得反噬启动路径。
+const bootSignalUrl = import.meta.env.VITE_BOOT_SIGNAL_URL
+const bootSignal = (query: string): void => {
+  if (!bootSignalUrl) return
+  fetch(`${bootSignalUrl}?${query}`).catch(() => {})
 }
 
 main().catch(err => {
+  bootSignal(`proto=${location.protocol}&fail=${encodeURIComponent(err instanceof Error ? err.message : String(err))}`)
   document.body.textContent = `启动失败:${err instanceof Error ? err.message : String(err)}`
 })
