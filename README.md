@@ -69,9 +69,12 @@ pnpm desktop:install # open the built .app
 - Dev loop: `pnpm desktop:hot` (`tauri dev` + vite HMR; same-host webview, no tunneling)
 - First Rust compile takes a while; Windows/Linux packaging is a later CI step (not machine-verified here)
 
-### Downloading releases (desktop)
+### Downloading releases (desktop & mobile)
 
-Tagged versions publish installers to [GitHub Releases](https://github.com/jzechen/StarryHook/releases): macOS `.dmg` (Apple Silicon), Windows `.exe` (NSIS setup) / `.msi`, Linux `.AppImage` / `.deb` / `.rpm`. Builds are **unsigned** — expect one system prompt on first launch: macOS Gatekeeper → right-click the app → Open (or System Settings → Privacy & Security → "Open Anyway"); Windows SmartScreen → "More info" → "Run anyway".
+Tagged versions publish installers to [GitHub Releases](https://github.com/jzechen/StarryHook/releases): macOS `.dmg` (Apple Silicon), Windows `.exe` (NSIS setup) / `.msi`, Linux `.AppImage` / `.deb` / `.rpm`, Android debug `.apk`, iOS unsigned `.ipa`. Builds are **unsigned** — expect one system prompt on first launch: macOS Gatekeeper → right-click the app → Open (or System Settings → Privacy & Security → "Open Anyway"); Windows SmartScreen → "More info" → "Run anyway"; Android → allow "install unknown apps" for your file manager.
+
+- **Android `.apk`** is a debug build: installable after allowing unknown sources, no Play Services needed.
+- **iOS `.ipa` is unsigned**: it will NOT install by tapping. Sideloading only — re-sign with your own Apple ID via [AltStore](https://altstore.io/) or [Sideloadly](https://sideloadly.io/) (free accounts re-sign every 7 days). Proper signed distribution waits for an Apple Developer account.
 
 ## Assets & Font Attribution
 

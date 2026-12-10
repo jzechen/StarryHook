@@ -15,4 +15,5 @@
 - **未签名交付(全平台,等账号资产,独立票)**:macOS 首启被 Gatekeeper 拦——右键打开,或「系统设置 → 隐私与安全性 → 仍要打开」;Windows SmartScreen 提示——「更多信息 → 仍要运行」;Linux 包格式无签名门槛。这些提示必须写进 README 下载节,玩家不该把「系统拦截」当成「文件坏了」。签名步骤在 workflow 里预留单一插入点,账号资产到位后一天内可接上。
 - **boot 信号缝是壳层唯一新增测试缝**:入口模块成功/失败各上报一次,失败含错误摘要;`VITE_BOOT_SIGNAL_URL` 仅 CI 构建期注入(Tauri `beforeBuildCommand` 通道),正常构建该探针被压缩为零开销空函数——零网络行为(spec #86 故事 7 的产物级证据,实现见 src/main.ts)。webview、custom scheme、Pixi、纹理全部被这一个最高可观测点覆盖;不做截图/像素断言。
 - **CI 盲区收口**:壳工程(src-tauri/**)或出包 workflow 变更的 PR 触发 ubuntu 侧 Tauri 编译验证;纯前端 PR 不背 Rust 编译,反馈保持秒级到分钟级。
+- **移动端 CI 延伸(2026-12-10 票 #93,用户钉定)**:Android debug APK 进 Release(未签名阶段诚实形态,网络明文面仅对 127.0.0.1/localhost 定向放行);iOS 未签名 .ipa 进 Release(仅侧载可用,README 重提示)+ 模拟器冒烟;真机签名仍卡账号资产,签名插入点同前预留。
 - 单 Tauri 配置文件维持(不新增平台差异化配置);CSP 维持 null(纯前端、零 IPC,#83 决议);macOS Intel 产物按需后续加。
