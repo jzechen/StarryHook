@@ -210,14 +210,18 @@ jobs:
 
       # Android keystore 签名插入点(ADR 0003):release 管线票接入处
 
-      # 模拟器冒烟:adb reverse 打隧道(android.sh hot 同款),监听器断言 ok=1
+      # 模拟器冒烟:adb reverse 打隧道(android.sh hot 同款),监听器断言 ok=1。
+      # disable-linux-hw-accel: false——runner 有 /dev/kvm,action 的 auto 误判成
+      # accel off 纯软模拟导致 boot 超时(首跑 48493975142 教训)
       - name: Smoke (emulator)
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           target: google_apis
           arch: x86_64
+          disable-linux-hw-accel: false
           script: |
+            adb devices
             adb reverse tcp:9911 tcp:9911
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
             node scripts/smoke-android.mjs
