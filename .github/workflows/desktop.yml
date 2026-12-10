@@ -104,11 +104,6 @@ jobs:
 
       # 签名插入点(ADR 0003):账号资产到位后,macOS 公证 / Windows 签名步骤接在这里
 
-      # 重建干净产物再上传(code-review 修复 #3):冒烟用的构建带着探针 env,
-      # 发布产物必须回归零行为契约——Rust 增量无重编,仅 vite 重打 + 重打包,代价小
-      - name: Rebuild clean
-        run: pnpm exec tauri build
-
       - name: Smoke (macos/windows)
         if: matrix.os != 'ubuntu-latest'
         env:
@@ -122,6 +117,13 @@ jobs:
           WEBKIT_DISABLE_COMPOSITING_MODE: '1'
           WEBKIT_DISABLE_DMABUF_RENDERER: '1'
         run: xvfb-run -a node scripts/smoke-desktop.mjs
+
+      # 重建干净产物再上传(code-review 修复 #3):冒烟跑在带探针的构建上,
+      # 发布产物必须回归零行为契约——**必须在 Smoke 之后**(上轮错插到 Smoke
+      # 前面,把带探针产物洗掉导致三平台全超时,#90 重验实测);Rust 增量
+      # 无重编,仅 vite 重打 + 重打包,代价小
+      - name: Rebuild clean
+        run: pnpm exec tauri build
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
