@@ -40,6 +40,34 @@ cd android && ./gradlew assembleDebug   # 需 JDK 21(Android Studio 自带 JBR)
 
 - 开发回路:`npx cap run android -l`(live reload)
 - 相机与本地网络权限仅服务扫码配对,DataChannel 本身免媒体权限
+- 一键脚本:`pnpm android:build / android:hot / android:install`(`scripts/android.sh`)
+
+## iOS 壳(Capacitor)
+
+同一份构建装入 iOS 壳(WKWebView),横屏锁定,原生依赖走 SPM:
+
+```bash
+pnpm ios:build      # 构建 → cap sync ios → xcodebuild(模拟器 .app)
+# 产物:ios/App/build/Build/Products/Debug-iphonesimulator/App.app
+pnpm ios:install    # 装进已启动模拟器并拉起(未启动自动起 iPhone 17 Pro)
+```
+
+- 开发回路:`pnpm ios:hot`(live reload;模拟器与本机共享网络栈,无需隧道)
+- 依赖 Xcode 与 iOS 模拟器运行时(`scripts/ios.sh` 以 `--target-name` 钉 iPhone 17 Pro)
+- 相机/本地网络用途声明 + ATS 仅本地网络放行,只服务扫码配对与 live reload
+- 真机构建需 Apple 签名(人类环节,见票 #82);桌面壳见[Tauri 桌面](#桌面壳tauri)
+
+## 桌面壳(Tauri)
+
+macOS 先行桌面壳(Tauri v2;mac 端 WebView 即 WKWebView,与 iOS 壳同引擎):
+
+```bash
+pnpm desktop:build   # 构建 → tauri build(.app / .dmg)
+pnpm desktop:install # 打开已构建 .app
+```
+
+- 开发回路:`pnpm desktop:hot`(`tauri dev` + vite HMR;webview 与宿主同机,无需隧道)
+- 首次 Rust 编译较慢;Windows/Linux 打包留待 CI 环节(本机未验证)
 
 ## 素材与字体署名
 

@@ -1,0 +1,40 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "StarryHook",
+  "version": "0.1.0",
+  "identifier": "com.starryhook.game",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://127.0.0.1:4175",
+    "beforeDevCommand": "pnpm exec vite --host 127.0.0.1 --port 4175 --strictPort",
+    "beforeBuildCommand": "pnpm build"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "StarryHook · 星钩垂钓",
+        "width": 1024,
+        "height": 576,
+        "minWidth": 640,
+        "minHeight": 360,
+        "center": true,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}

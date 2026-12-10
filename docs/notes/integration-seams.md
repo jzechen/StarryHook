@@ -370,3 +370,59 @@
   而 adb reverse 拨 127.0.0.1 → 隧道到宿主侧扑空,必须显式 127.0.0.1;②localhost
   URL 天然安全上下文,热更模式里双人联机也可测;③`--target-name` 用**显示名**
   「Medium Phone API 36.1」(非 AVD id),可跳过交互式设备选择。
+
+## #82 iOS 壳实施结果回写(2026-12-10,ios-shell@a272093,并入 shell-ios-desktop)
+
+- **iOS 壳内 Pixi 素材全挂的根因**(与安卓四坑同级的必留痕):Pixi 的
+  `path.isUrl` 只认 `/^https?:/`,自定义 scheme `capacitor://` 判假 →
+  `rootname` 走 `getProtocol` 分支**丢 host** → 根相对 `/sprites/x.png` 被
+  `toAbsolute` 解析成 `capacitor://sprites/x.png`(无 host),fetch 全数
+  `TypeError: Load failed`,且因并发表现为「每次挂不同的文件」。**web(http/https)
+  与安卓壳(androidScheme https)天然免疫**。正解(已固化 `src/render/textures.ts`
+  单点):自定义 scheme 下给 `Assets.load` 喂全量 URL(`${location.origin}${path}`,
+  isAbsolute 判真原样透传)+ `Assets.init({ preferences: { preferWorkers: false } })`
+  双保险(worker 内 fetch capacitor:// 不可路由;preferences 必须随 init 走——
+  解析器注册发生在 init 期,模块顶层 setPreferences 先于注册执行会被吞掉,实测定谳)。
+- **构建三拍**:`pnpm build → cap sync ios → xcodebuild -scheme App -sdk
+  iphonesimulator`(已固化 `scripts/ios.sh` build)。坑:必须先 cap sync——SPM 壳
+  资源拷贝在 sync 期落位,直接 xcodebuild 报 "public/capacitor.config.json
+  couldn't be opened" 且 Ld 挂。原生依赖走 SPM(`cap add ios --packagemanager
+  SPM`),免 CocoaPods 仓库抖动;JBR/gradle 依赖在 iOS 侧不存在。
+- **热启动**:iOS 模拟器与本机共享网络栈,`cap run ios -l` 注入 `http://localhost:4175`
+  **无需 adb reverse 隧道**(安卓坑⑤不存在);vite 照旧自起(host 127.0.0.1 钉死)。
+  live reload 的 http 靠 Info.plist `NSAllowsLocalNetworking` 放行(仅本地回环,
+  收窄于 NSAllowsArbitraryLoads)。HMR 端到端实测:改 `src/ui/hud.ts` 提示文案,
+  模拟器内即时生效(vite page reload → webview)。**运维坑**:port 4175 被占时
+  vite 会静默失败而 cap run 照常部署——壳内连上的是**别人/旧检出**的 dev 服务
+  (上次安卓 hot 泄漏的 vite 孤儿进程,`lsof -nP -i :4175` 先清场再起)。
+- **配置落位**:`cap add ios` 自带 appId com.starryhook.game;横屏锁 = Info.plist
+  `UISupportedInterfaceOrientations` 仅 Landscape*(对齐安卓
+  screenOrientation=landscape);`NSCameraUsageDescription`/`NSLocalNetworkUsageDescription`
+  中文用途声明(扫码配对/本地联机,spec #69 §3.1/§8)。
+- **冒烟**:iPhone 17 Pro(iOS 26.2 模拟器)安装/启动/渲染/横屏/HMR 全过,
+  .app 14MB;截图在票 #82。**人类环节**:真机签名与冒烟(Xcode 签名团队/
+  信任证书/同 Wi-Fi 联机)、GUI Simulator 或真机触控/手势细验(无头 simctl 无
+  输入注入;触控层 UI 已确认按 pointer:coarse 正确构造)。Windows/Linux 桌面
+  打包归 #83 后续 CI。
+
+## #83 桌面壳(Tauri v2)实施结果回写(2026-12-10,desktop-shell@6d11318,并入 shell-ios-desktop)
+
+- **Pixi isUrl 根因(#82)跨 scheme 通用**:`tauri://` 自定义协议(WKURLSchemeHandler,
+  release 内嵌 frontendDist)与 capacitor:// 同病同治——#82 的 assetUrl
+  (自定义 scheme 下喂全量 URL)对两端一次性生效,无桌面侧专属补丁。
+- **无头验证技巧**(锁屏/Mac 不可视时):main.ts 临时探针
+  `main().then(() => fetch('http://127.0.0.1:9911/boot?proto='+location.protocol))`
+  + 本地 node 监听器收请求——release 壳实收 `proto=tauri:&ok=1` 证明 webview
+  建窗、内嵌页加载、全部素材解码通过;dev 循环同法收 `proto=http:&ok=1`,
+  改 hud.ts 后探针再触发 = HMR 端到端。探针已删,手法留痕备复用。
+- **三拍差异与理由**:desktop.sh build/hot 不自管 vite——Tauri 把 web 构建
+  (beforeBuildCommand)与 dev 服务(beforeDevCommand)收编进自己管线,子进程
+  生命周期退出即收摊,脚本无需 trap;端口 4175 + host 127.0.0.1 钉端口纪律延续。
+- **配置落位**:identifier com.starryhook.game(与 Capacitor appId 一致);
+  窗口 1024x576 min 640x360 居中(游戏 16:9);CSP null(纯前端无 IPC,默认拒绝面
+  已最小);图标 tauri icon 自 assets/logo.svg(仍占位);tauri-plugin-log 仅 debug。
+- **冒烟**:release .app 17.5MB / .dmg 10.4MB;tauri dev 增量编译快(共享缓存)。
+  **人类环节**:锁屏下 macOS 窗口视觉细验(截图被锁屏挡,进程/探针已证)、
+  公证与签名(Apple Developer)、Windows/Linux 交叉构建(CI 环节)。
+- **锁屏运维注意**:screencapture 全黑 ≠ 应用故障,先 `caffeinate -u -t 3` 唤醒
+  再截;若机器锁着,视觉验证转人工(见上)。

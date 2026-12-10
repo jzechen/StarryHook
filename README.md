@@ -40,6 +40,34 @@ cd android && ./gradlew assembleDebug   # requires JDK 21 (Android Studio's bund
 
 - Dev loop: `npx cap run android -l` (live reload)
 - Camera & local-network permissions exist only for QR pairing; the DataChannel itself needs no media permissions
+- One-shot scripts: `pnpm android:build / android:hot / android:install` (`scripts/android.sh`)
+
+## iOS Shell (Capacitor)
+
+Same build wrapped in an iOS shell (WKWebView), landscape-locked, native deps via SPM:
+
+```bash
+pnpm ios:build      # build → cap sync ios → xcodebuild (simulator .app)
+# artifact: ios/App/build/Build/Products/Debug-iphonesimulator/App.app
+pnpm ios:install    # install + launch on the booted simulator (auto-boots iPhone 17 Pro)
+```
+
+- Dev loop: `pnpm ios:hot` (live reload; the simulator shares the host network stack — no tunneling needed)
+- Requires Xcode with an iOS simulator runtime (`scripts/ios.sh` pins iPhone 17 Pro by `--target-name`)
+- Camera / local-network usage descriptions + scoped ATS local-networking exception serve QR pairing and live reload only
+- Real-device builds need Apple signing (human step, see ticket #82); desktop shells: see [Tauri desktop](#desktop-shell-tauri)
+
+## Desktop Shell (Tauri)
+
+macOS-first desktop shell (Tauri v2; the WebView is WKWebView on macOS — same engine as the iOS shell):
+
+```bash
+pnpm desktop:build   # build → tauri build (.app / .dmg)
+pnpm desktop:install # open the built .app
+```
+
+- Dev loop: `pnpm desktop:hot` (`tauri dev` + vite HMR; same-host webview, no tunneling)
+- First Rust compile takes a while; Windows/Linux packaging is a later CI step (not machine-verified here)
 
 ## Assets & Font Attribution
 
