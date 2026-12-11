@@ -108,4 +108,15 @@ describe('phaseEdgeSfx(接缝:垂钓相边沿 → 音效事件,review 修复:边
       expect(phaseEdgeSfx(phase, phase)).toBeNull()
     }
   })
+
+  it('waiting → minigame 直跳沿出 bite 音(输入缓冲/按住起竿跳过 bite 相位,咬钩提示不可缺席)', () => {
+    // 核心循环 startBite:玩家在咬钩时刻按下(输入缓冲 0.25s 内)或按住时,
+    // waiting 直接转 minigame,不经过 bite 相位——若此沿无声,这两种高频
+    // 操作路径(移动端 impatient 点按尤为常见)的咬钩就全程无提示音。
+    expect(phaseEdgeSfx('waiting', 'minigame')).toBe('bite')
+  })
+
+  it('bite → minigame 不重复出声(waiting → bite 沿已响过,同一口鱼只提示一次)', () => {
+    expect(phaseEdgeSfx('bite', 'minigame')).toBeNull()
+  })
 })
