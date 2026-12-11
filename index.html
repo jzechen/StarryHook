@@ -72,15 +72,21 @@
       }
       /* 顶栏浮在场景上:裸文字走画布面令牌(暖米白 + 轻投影),数字暖金。
          单行不折行(UX 改进:折行会压到游戏画面上)——窄窗靠下方两级紧凑
-         media query 收缩间距/字号/按钮内边距;绝对定位 + body overflow hidden,
-         放不下时优先收紧,不再折行 */
+         media query 收缩间距/字号/按钮内边距;放不下时再横向滚动兜底
+         (2026-12-11 实机缺陷:更窄设备上收紧后仍溢出,联机钮被裁出屏且
+         无法滑动选择。滚动容器须接手触摸 = pointer-events auto + pan-x;
+         空档不再透传给画布,画布触屏本无动作、桌面顶栏条非蓄力热点,可接受;
+         body overflow hidden 不影响行内滚动,滚动条隐藏但保留滑动) */
       #topbar {
         position: absolute; top: 14px; left: 16px; right: 16px;
         display: flex; flex-wrap: nowrap; align-items: center; gap: 14px;
+        overflow-x: auto; overflow-y: hidden; touch-action: pan-x;
+        pointer-events: auto; scrollbar-width: none;
         color: var(--ui-canvas-text);
         text-shadow: var(--ui-canvas-text-shadow);
         font-size: 12px; white-space: nowrap;
       }
+      #topbar::-webkit-scrollbar { display: none; }
       #topbar b { font-size: 24px; font-weight: normal; color: var(--ui-canvas-accent); }
       /* 窄窗紧凑一级:间距与数字先收。断点 1024:基础行实测内容宽 ~946px(scrollW,
          真机 Medium Phone API 36 WebView 914px 宽 + 桌面 960px 窗都会溢出),1024

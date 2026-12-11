@@ -33,3 +33,22 @@ describe('顶栏紧凑档断点阶梯(topbarFit)', () => {
     }
   })
 })
+
+describe('顶栏横向滚动兜底(2026-12-11 实机缺陷:更窄设备溢出裁切且无法滑动)', () => {
+  /** #topbar 规则块(CSS 文本钉法,同上:vitest 不渲染布局) */
+  const topbarRule = css.slice(css.indexOf('#topbar {'), css.indexOf('#topbar b {'))
+
+  it('#topbar 声明横向滚动通道(溢出可滑动,联机等后段钮可达)', () => {
+    expect(topbarRule).toContain('overflow-x: auto')
+    expect(topbarRule).toContain('touch-action: pan-x')
+  })
+
+  it('滚动容器接手触摸(pointer-events auto,否则触摸穿透滚动失效)', () => {
+    expect(topbarRule).toContain('pointer-events: auto')
+  })
+
+  it('滚动条隐藏(滑动可用但不占视觉行高)', () => {
+    expect(css).toContain('#topbar::-webkit-scrollbar')
+    expect(topbarRule).toContain('scrollbar-width: none')
+  })
+})
