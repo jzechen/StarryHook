@@ -286,6 +286,24 @@ describe('出口图与三图连通(村舍 ↔ 河谷 ↔ 湖畔)', () => {
     }
   })
 
+  it('每条出口:到达点落在对侧回程出口旁(2026-12-11 实机缺陷:湖畔→河谷落到河谷西缘村舍端)', () => {
+    // 到达点应贴着「目标图中指回本图的出口」触发区外缘(既有口径 = 距区缘 24px,
+    // 上限放宽到 48px ≈ 3 tile,容忍未来同侧多出口);落到对侧 = 玩家横穿整图。
+    for (const [mapId, map] of Object.entries(WORLD_MAPS)) {
+      for (const warp of warpsOf(map)) {
+        const target = WORLD_MAPS[warp.target as keyof typeof WORLD_MAPS]
+        const counterparts = warpsOf(target).filter(back => back.target === mapId)
+        expect(counterparts.length, `${mapId} → ${warp.target} 对侧有回程出口`).toBeGreaterThan(0)
+        const near = counterparts.some(back => {
+          const dx = Math.max(back.x - (warp.tx + 1), warp.tx - (back.x + back.width), 0)
+          const dy = Math.max(back.y - (warp.ty + 1), warp.ty - (back.y + back.height), 0)
+          return Math.hypot(dx, dy) <= 48
+        })
+        expect(near, `${mapId} → ${warp.target} 到达点(${warp.tx},${warp.ty})在回程出口旁`).toBe(true)
+      }
+    }
+  })
+
   it('每个触发区至少一格可行走(走到才可能触发)', () => {
     for (const map of Object.values(WORLD_MAPS)) {
       for (const warp of warpsOf(map)) {

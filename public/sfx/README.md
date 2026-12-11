@@ -17,7 +17,7 @@
 | `grand-slam.ogg` | 0.96s | Kenney Music Jingles `Audio/Hit jingles/jingles_HIT11.ogg` | Kenney <https://kenney.nl/assets/music-jingles> | 大满贯(票 #44:与 main.ts 捕获沿 grandSlam.start() 同帧起播) |
 | `countdown.ogg` | 0.02s | Kenney Interface Sounds `Audio/tick_001.ogg` | Kenney <https://kenney.nl/assets/interface-sounds> | 倒计时(票 #44:限时局最后 10 秒整秒边沿,归零帧不响) |
 | `footstep.ogg` | 0.22s | Kenney RPG Audio `Audio/footstep09.ogg` | Kenney <https://kenney.nl/assets/rpg-audio> | 脚步(票 #44:移动中按 0.28s 步频触发,停止即停) |
-| `ambient-water.ogg` | 1.88s | OGA「30 CC0 SFX loops」`water_flowing.ogg` | OGA <https://opengameart.org/content/30-cc0-sfx-loops> | 近水水声(票 #44:循环播放,音量随最近水域距离淡入淡出) |
+| `ambient-water.ogg` | 42.0s | Freesound「Small stream in Italian Alps」`IlMotografo — Small stream in Italian Alps.wav`(预览 mp3,截 2s–46s 段) | Freesound <https://freesound.org/people/IlMotografo/sounds/679112/> | 近水水声(票 #44:循环播放,音量随最近水域距离淡入淡出;2026-12-11 实机反馈「像白噪音」换件,见下载过程批五) |
 | `bgm-village.ogg` | 1:26.4 | Zane Little Music `apple_cider_loop.wav` | OGA <https://opengameart.org/content/apple-cider> | 村舍 BGM(票 #54:循环,入图沿起播/切轨交叉淡入淡出) |
 | `bgm-river.ogg` | 1:45.9 | Zane Little Music `flowerbed_fields.ogg` | OGA <https://opengameart.org/content/flowerbed-fields-loop> | 河谷 BGM(票 #54:同上) |
 | `bgm-lake.ogg` | 2:33.6 | Tsorthan Grove `harmony_in_the_mists_loop.flac` | OGA <https://opengameart.org/content/harmony-in-the-mists> | 湖畔 BGM(票 #54:同上) |
@@ -88,6 +88,28 @@
 - 近水水声:`water_flowing`(1.88s,5345/5430/5459 轮廓平直;首/中/尾 RMS -37.0/-36.5/-37.0 dB,
   首尾差 0.05 dB)→ 无缝循环;`water_boiling`(气泡,4.49s)语义不符弃用。
 
+## 下载过程(2026-12-11,批五/实机反馈换件)
+
+- **换件动因(实机反馈)**:「水声像白噪音」。实测定案——旧件 `water_flowing` 1.88s 循环,
+  频谱图全带宽均匀嘶声、零时域结构(起伏 1.2 dB),质心 4872 Hz 偏亮,1.9s 周期反复
+  即「洗衣机/白噪音」听感;判读:循环太短 + 纯溅嘶段,非录音语感。
+- OGA 复检:「Running Water / stream-sounds / Nature Sounds Pack / Pleasant Creek /
+  Calming River / Ambient Mountain River…」全部 CC-BY / CC-BY-SA,按「只收录 CC0」纪律
+  不可用(批三结论维持);同包无更合适的纯水循环。
+- Freesound CC0 检索(`f=license:"Creative Commons 0"`,预览 mp3 匿名直取):
+  候选四件全测(sox 解码 48k + 数值分析 + 频谱图目检,2026-12-11):
+  - `JW_Audio 840470`「WATRFlow Cannock Chase, Morning」62.3s:质心 1168 Hz 过沉(远岸大河闷响),
+    起伏 31 dB(鸟鸣事件),峰值 -22.6 dB 偏低,弃;
+  - `JoelMcDaniel 829672`「Water Flowing Down Creek Stream」15.7s:接缝 0.72 dB 最平、
+    起伏仅 3.4 dB 偏"静",质心 2916 Hz;可作备选;
+  - `TRP 576953`「Running water stream Cottage」60.8s:质心 4129 Hz 仍偏嘶(与旧件同病),弃;
+  - `IlMotografo 679112`「Small stream in Italian Alps」64.6s:**0–3 kHz 满布咕噜气泡纹理
+    (溪流语感直给)**,质心 2390 Hz,长循环,取件。
+- 取件加工(numpy 断言落盘):截 2s–46s 平稳段(逐秒 RMS -35 ~ -32.5 dB 无事件),
+  首 2s × 尾 2s 交叉淡化成无缝循环(解码后接缝差 0.86 dB,< 1 dB 硬标准),
+  峰值归一 -14.0 dB(环境层同档),oggenc libvorbis q5(42.0s,634 KB,120 kb/s)。
+  成品:质心 2111 Hz / 起伏 12.8 dB——与旧件(4872 Hz / 1.2 dB)对比见上。
+
 批四实测(2026-11-27,BGM 长循环;循环无缝度 = 首/中/尾各 1s 窗 RMS,接近且不塌陷才取):
 
 - **BGM 对循环件的判读与 SFX 不同**:乐曲首尾 1s 的能量随编曲起伏,「首尾差 < 1 dB」的
@@ -115,6 +137,7 @@ level-up -4.9 dB / new-entry -1.0 dB / grand-slam -4.0 dB / countdown -0.8 dB / 
 ambient-water -14.0 dB —— 事件音峰值在 -1~-8 dB 同档,未做归一化,统一由播放器主音量(volume 0.6)兜底;
 ambient-water 原件峰值 -23.9 dB(环境底噪档,原件见上),入库时转码 +10 dB 增益(见格式决策),
 峰值 -14.0 dB ≈ 比最轻事件音再低 6 dB——水声是环境层,不抢事件音。
+(2026-12-11 批五换件:新件峰值同归一 -14.0 dB,档位不变——响度核对基线沿用本行口径。)
 
 批四(BGM,票 #54):bgm-village -13.8 dB / bgm-river -13.8 dB / bgm-lake -14.1 dB——
 三轨统一归一到 ambient-water 同档(环境层),换轨不跳档;原件峰值 -0.2 / -5.3 / -3.1 dB,
@@ -128,6 +151,9 @@ ambient-water 原件峰值 -23.9 dB(环境底噪档,原件见上),入库时转�
 - Fisheefects 原件为 wav(44.1 kHz)→ ffmpeg libvorbis q5 转码(内容零改动,仅容器/编码);
 - OGA `water_flowing.ogg` 原件即 vorbis(48 kHz)→ 仅 ffmpeg `volume=10dB` 增益后 q5 重编码
   (内容零改动,仅响度与编码率;理由见响度核对节);
+- 2026-12-11 批五换件(Freesound `IlMotografo 679112` 预览 mp3,128 kb/s)→ sox 解码 48 kHz、
+  截段 + 2s 交叉淡化循环缝 + 峰值归一(numpy 落盘,非零改动:截段/接缝/响度,见下载过程批五)
+  → oggenc libvorbis q5;
 - BGM 批四三件(wav / ogg / flac)→ 统一 ffmpeg libvorbis q5 重编码 + 响度归一
   (仅响度与编码率,内容零改动;bgm-river 原件即 vorbis,重编码只为对齐响度档);
 - 统一 .ogg 的代价:Safari 旧版不支持 Vorbis,该浏览器下音效静默缺失(`Audio.play()` 拒绝被
