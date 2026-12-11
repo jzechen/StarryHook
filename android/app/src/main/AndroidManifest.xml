@@ -7,7 +7,12 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/AppTheme">
+        android:theme="@style/AppTheme"
+        android:resizeableActivity="true">
+        <!-- 任意纵横比声明(2026-12-11 实机白边缺陷):未声明时部分 OEM 对锁定
+             横屏的 App 在长屏(20:9+)上整窗 letterbox,页外露白。窗口全纵横比
+             放行 + 页面侧覆盖式 fit(ADR-0002 修订)各自兜住半边。 -->
+        <meta-data android:name="android.max_aspect" android:value="3.0" />
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
             android:name=".MainActivity"

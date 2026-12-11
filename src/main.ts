@@ -123,7 +123,15 @@ async function main(): Promise<void> {
   document.getElementById('game')!.appendChild(app.canvas)
   const refitViewport = (): void => applyViewportToCanvas(app.canvas, window.innerWidth, window.innerHeight)
   refitViewport()
+  // 适配时机兜底(2026-12-11 实机白边缺陷):部分 WebView 上窗口落位事件不止
+  // resize 一路——系统栏/cutout 收缩走 visualViewport.resize,旋转让位走
+  // orientationchange,且启动早期 innerWidth/Height 可能是未定稿值(事件不再
+  // 补发,画布停在陈旧 fit 上,信箱白边)。多路监听 + 落定后补算一次。
   window.addEventListener('resize', refitViewport)
+  window.visualViewport?.addEventListener('resize', refitViewport)
+  window.addEventListener('orientationchange', refitViewport)
+  const settleTimer: ReturnType<typeof setTimeout> | undefined = setTimeout(refitViewport, 300)
+  window.addEventListener('pagehide', () => clearTimeout(settleTimer), { once: true })
 
   const core = new CoreLoop(new Rng(seed))
   // 场景素材:图集加载 + 切片(素材文件 → 图集 → 精灵 管线入口)
