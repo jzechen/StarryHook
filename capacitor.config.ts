@@ -5,6 +5,15 @@ const config: CapacitorConfig = {
   appName: 'StarryHook',
   // Vite 默认产物目录;必须先 pnpm build 再 cap sync(票 #65 / 调研 #61)
   webDir: 'dist',
+  plugins: {
+    // SystemBars(2026-12-11 实机白边定案):告知插件 meta viewport 将带
+    // viewport-fit=cover,首帧即按透传口径处理 insets,免「先 padding 后
+    // 透传」的一次布局跳变。透传后 WebView 全屏,安全区经 --safe-area-inset-*
+    // 变量注入(index.html :root --safe-* 令牌消费)。
+    SystemBars: {
+      initialViewportFitValueHint: 'cover',
+    },
+  },
   // ── dev 回路(live-reload)才加,发布必须删除,勿提交激活态 ──
   //   pnpm dev -- --host
   //   pnpm exec cap run android -l --port 5173

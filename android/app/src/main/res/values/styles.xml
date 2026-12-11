@@ -18,6 +18,10 @@
         <item name="android:windowBackground">#2C3B2A</item>
         <item name="android:statusBarColor">#2C3B2A</item>
         <item name="android:navigationBarColor">#2C3B2A</item>
+        <!-- 挖孔屏横屏全屏(2026-12-11 实机白边定案配套):默认模式在横屏会把窗口
+             从挖孔处内缩(左缘 45px 级空白)。shortEdges 放行窗口延伸进挖孔/圆角,
+             页面侧经 viewport-fit=cover 与 safe-area 令牌自行避让相机区 -->
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     </style>
 
 

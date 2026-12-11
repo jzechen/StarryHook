@@ -2,7 +2,12 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- viewport-fit=cover(2026-12-11 实机白边缺陷定案):Capacitor 8 SystemBars
+         仅在 meta 带 cover 且 WebView ≥ 140 时走透传(WebView 全屏 + 注入
+         --safe-area-inset-*);缺 cover 时以 padding 内缩 WebView,状态栏/挖孔处
+         露出 windowBackground 深绿边(实机「上/左/右白边」的真身)。user-scalable=no
+         禁捏合:游戏无缩放语义,误触捏合会打破 fixed 覆层与画布的对位。 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
     <title>StarryHook · 星钩垂钓</title>
     <style>
       * { box-sizing: border-box; }
@@ -52,6 +57,14 @@
         --ui-radius-row: 0px;
         --ui-radius-pill: 0px;
         --ui-text-shadow: none;
+        /* 安全区令牌(2026-12-11 实机白边定案配套):viewport-fit=cover 后 WebView
+           全屏,系统栏/挖孔改由页面避让。变量由壳层 Capacitor SystemBars 注入
+           (documentElement 内联 --safe-area-inset-*);非壳环境回落 env(),
+           桌面回落 0px。一处定义,消费点只准引用 --safe-* 令牌。 */
+        --safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+        --safe-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
+        --safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+        --safe-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
       }
       html, body { margin: 0; height: 100%; overflow: hidden; background: #2c3b2a; }
       #game { position: fixed; inset: 0; overflow: hidden; }
@@ -78,7 +91,8 @@
          空档不再透传给画布,画布触屏本无动作、桌面顶栏条非蓄力热点,可接受;
          body overflow hidden 不影响行内滚动,滚动条隐藏但保留滑动) */
       #topbar {
-        position: absolute; top: 14px; left: 16px; right: 16px;
+        position: absolute; top: calc(14px + var(--safe-top));
+        left: calc(16px + var(--safe-left)); right: calc(16px + var(--safe-right));
         display: flex; flex-wrap: nowrap; align-items: center; gap: 14px;
         overflow-x: auto; overflow-y: hidden; touch-action: pan-x;
         pointer-events: auto; scrollbar-width: none;
@@ -92,14 +106,14 @@
          真机 Medium Phone API 36 WebView 914px 宽 + 桌面 960px 窗都会溢出),1024
          以下一律收紧;真机 914px 下收紧后实测 ~766px,完整单行(2026-12-09 实机回归) */
       @media (max-width: 1024px) {
-        #topbar { top: 10px; gap: 8px; }
+        #topbar { top: calc(10px + var(--safe-top)); gap: 8px; }
         #topbar b { font-size: 18px; }
         .pill { padding: 2px 6px; border-width: 5px; min-height: 24px; }
       }
       /* 窄窗紧凑二级:间距/数字/钮内边距再收 + 整行 zoom 收缩,保单行完整可见不裁切
          (zoom 长期被 Chromium/WebKit 支持并已标准化;布局盒随缩,命中区一致) */
       @media (max-width: 800px) {
-        #topbar { top: 8px; gap: 4px; letter-spacing: 0; zoom: 0.9; }
+        #topbar { top: calc(8px + var(--safe-top)); gap: 4px; letter-spacing: 0; zoom: 0.9; }
         #topbar b { font-size: 14px; }
         #env-badge { letter-spacing: 0; }
         .pill { padding: 1px 4px; border-width: 4px; min-height: 20px; }
@@ -159,7 +173,8 @@
          标题条 = 内嵌木牌(panelInset_brown fill,见 .panel-head),不再通栏负外边距;
          border-image 不吃 border-radius,圆角由素材自带(radius 置 0) */
       #mode-panel, #shop-panel, #backpack-panel, #storage-panel, #collection-panel, #order-panel, #net-panel, #settings-panel {
-        pointer-events: auto; position: absolute; top: 60px; right: 16px;
+        pointer-events: auto; position: absolute;
+        top: calc(60px + var(--safe-top)); right: calc(16px + var(--safe-right));
         overflow: hidden;
         background: var(--ui-surface);
         border: 16px solid var(--ui-border); border-image-source: var(--ui-img-panel);
@@ -206,7 +221,13 @@
       /* 商店面板(票 #20;票 #36 起入口 = 世界摊位交互):与图鉴/模式面板同族样式,
          经 PanelExclusion 互斥打开;金币余额常驻面板头,行内提示承载购买反馈(不用 alert);
          宽度 276→336(#47 几何清单:九宫格边厚 32px 吃内容宽,276px 折行是实测风险) */
-      #shop-panel { width: 336px; }
+      /* max-height 滚动壳(2026-12-11 实机缺陷:横屏矮视口内容被公共壳
+         overflow:hidden 静默裁掉、底部行不可达)——与背包/储物箱/图鉴同款,
+         预算 = 视口 − 顶栏让位(60) − 边距(16) − 安全区 */
+      #shop-panel {
+        width: 336px;
+        max-height: calc(100vh - 76px - var(--safe-top) - var(--safe-bottom)); overflow-y: auto;
+      }
       #shop-panel[hidden] { display: none; }
       #shop-coins { font-size: 24px; font-weight: normal; color: var(--ui-canvas-accent); }
       #shop-list { margin: 10px 0 0; display: grid; gap: 6px; }
@@ -240,7 +261,7 @@
          同族;两区常驻、空区占位降不透明度;max-height 滚动区随面板加宽重验(#48) */
       #backpack-panel {
         width: 336px;
-        max-height: calc(100vh - 76px); overflow-y: auto;
+        max-height: calc(100vh - 76px - var(--safe-top) - var(--safe-bottom)); overflow-y: auto;
       }
       #backpack-panel[hidden] { display: none; }
       #backpack-catch, #backpack-collectibles { margin-top: 10px; }
@@ -250,7 +271,7 @@
          点按整堆转移;列头与空栏占位同背包面板层级;max-height 滚动区同上重验(#48) */
       #storage-panel {
         width: 480px;
-        max-width: calc(100vw - 32px); max-height: calc(100vh - 76px); overflow-y: auto;
+        max-width: calc(100vw - 32px); max-height: calc(100vh - 76px - var(--safe-top) - var(--safe-bottom)); overflow-y: auto;
       }
       #storage-panel[hidden] { display: none; }
       #storage-columns { margin-top: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -268,7 +289,7 @@
          (与背包/储物箱同款;面板公共壳的 overflow:hidden 由此逐面板放行) */
       #collection-panel {
         width: 352px;
-        max-height: calc(100vh - 76px); overflow-y: auto;
+        max-height: calc(100vh - 76px - var(--safe-top) - var(--safe-bottom)); overflow-y: auto;
       }
       #collection-panel[hidden] { display: none; }
       /* 公告板面板(票 #55,spec 内容扩充「公告板与订单」):河谷公告板交互点 E 开,
@@ -290,7 +311,10 @@
       /* 联机面板(票 #71,spec §3.2–§3.3):壳走面板族公共选择器,无新令牌;
          动作行沿 .mode-item 同族(素材面/两态自动生效);配对码 textarea 走行面
          九宫格 + 等宽断行(码体量 ~1–2KB),复制钮短闪「已复制」作反馈 */
-      #net-panel { width: 304px; }
+      #net-panel {
+        width: 304px;
+        max-height: calc(100vh - 76px - var(--safe-top) - var(--safe-bottom)); overflow-y: auto;
+      }
       #net-panel[hidden] { display: none; }
       #net-actions { margin-top: 10px; display: grid; gap: 6px; }
       #net-wifi-hint { margin-top: 10px; opacity: .7; }
@@ -359,14 +383,19 @@
          双线性模糊即不可读;quiet zone 白边由渲染层画进画布(QR_QUIET_MODULES)。
          展示大码时面板让位(宽度随内容收缩,:has 不支持时回落 304px 裁切,
          现役 WebView 基线 Chrome 105+ 均支持) */
-      #net-panel:has(#net-qr-view:not([hidden])) { width: auto; max-width: calc(100vw - 48px); }
+      #net-panel:has(#net-qr-view:not([hidden])) {
+        width: auto; max-width: calc(100vw - 48px);
+        max-height: calc(100vh - 16px - var(--safe-top) - var(--safe-bottom));
+      }
       /* 大码海报壳(收尾实测修正,票 #76):host-show/guest-answer 两展示态下,
          面板头顶让位 60px 收紧为 8px、面板头(联机标题 + 关闭钮)让位——关闭
          由动作行「返回」承接;给大码让出视口高度(横屏壳 363px 实测:旧口径
          码底越界 70px 不可扫)。:has 同上,现役 WebView 基线支持 */
       #net-panel:has(#net-qr-host-show:not([hidden])),
-      #net-panel:has(#net-qr-guest-answer:not([hidden])) { top: 8px; }
+      #net-panel:has(#net-qr-guest-scan:not([hidden])),
+      #net-panel:has(#net-qr-guest-answer:not([hidden])) { top: calc(8px + var(--safe-top)); }
       #net-panel:has(#net-qr-host-show:not([hidden])) .panel-head,
+      #net-panel:has(#net-qr-guest-scan:not([hidden])) .panel-head,
       #net-panel:has(#net-qr-guest-answer:not([hidden])) .panel-head { display: none; }
       .net-qr-title { margin-top: 8px; }
       .net-qr-canvas {
@@ -375,7 +404,13 @@
       }
       .net-qr-video {
         display: block; margin: 10px auto 0; width: 100%; aspect-ratio: 4 / 3;
-        background: #000; object-fit: cover;
+        /* 2026-12-11 实机缺陷:预览宽度曾随视频固有尺寸(1280×720)把 width:auto
+           面板撑到 ~806px,4:3 预览在横屏矮视口高 605px 远超可容纳高度,动作行
+           被裁出屏。上限按视口高度反推(预算 260px 留给标题/状态/动作行 +
+           安全区),contain 保全画面——扫码预览裁边会切掉二维码 */
+        max-width: calc((100vh - 260px - var(--safe-top) - var(--safe-bottom)) * 4 / 3);
+        max-height: calc(100vh - 260px - var(--safe-top) - var(--safe-bottom));
+        background: #000; object-fit: contain;
       }
       #net-qr-status { margin-top: 8px; opacity: .9; text-align: center; }
       #net-pair-actions { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -411,7 +446,7 @@
       }
       @keyframes fish-swim { 0%, 49.99% { background-position-x: 0; } 50%, 100% { background-position-x: -32px; } }
       #toast-layer {
-        position: absolute; top: 62px; left: 0; right: 0;
+        position: absolute; top: calc(62px + var(--safe-top)); left: 0; right: 0;
         display: flex; flex-direction: column; align-items: center; gap: 8px;
         pointer-events: none;
       }
@@ -430,14 +465,14 @@
       @keyframes toast-in { from { opacity: 0; transform: translateY(-10px) scale(.92); } to { opacity: 1; transform: none; } }
       @keyframes toast-out { to { opacity: 0; transform: translateY(-8px); } }
       #hint {
-        position: absolute; bottom: 34px; left: 0; right: 0;
+        position: absolute; bottom: calc(34px + var(--safe-bottom)); left: 0; right: 0;
         text-align: center; font-size: 24px; letter-spacing: 1px;
         color: var(--ui-canvas-text);
         text-shadow: var(--ui-canvas-text-shadow);
       }
       #hint.urgent { color: var(--ui-canvas-accent); animation: pulse .35s ease-in-out infinite alternate; }
       @keyframes pulse { from { transform: scale(1); } to { transform: scale(1.12); } }
-      #seed { position: absolute; bottom: 10px; right: 12px; font-size: 12px; opacity: .55; color: var(--ui-canvas-text); text-shadow: var(--ui-canvas-text-shadow); }
+      #seed { position: absolute; bottom: calc(10px + var(--safe-bottom)); right: calc(12px + var(--safe-right)); font-size: 12px; opacity: .55; color: var(--ui-canvas-text); text-shadow: var(--ui-canvas-text-shadow); }
     </style>
   </head>
   <body>
