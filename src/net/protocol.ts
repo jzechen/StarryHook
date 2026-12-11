@@ -25,7 +25,7 @@ export const NET_PROTOCOL_VERSION = 1
  * 带原因;与协议信封 `v` 是两个版本字段,勿混(NET_PROTOCOL_VERSION 不符
  * 在 decode 直接丢弃,不到达校验门)。
  */
-export const GAME_VERSION = '0.2.1'
+export const GAME_VERSION = '0.2.2'
 
 /** 联机角色(GLOSSARY:房主 Host / 客人 Guest;装配线双分岔的公共键) */
 export type NetRole = 'host' | 'guest'
