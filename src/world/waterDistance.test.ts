@@ -81,10 +81,17 @@ describe('waterDistancePx(接缝:到最近水域的距离)', () => {
  * 最近矩形的**钳制点**(点在矩形内即自身);无水返回 null。
  */
 describe('waterAimPoint(接缝:最近水 cell 瞄准点)', () => {
-  it('点在唯一水 cell 内:无其他水 cell 可瞄,返回 null(自瞄点会喂出零向量)', () => {
+  it('点在唯一水 cell 内:格心站人(质心重合)返回 null(自瞄点会喂出零向量)', () => {
     const map = mapWithWater([[1, 1]])
     expect(waterAimPoint(map, 24, 24)).toBeNull()
-    expect(waterAimPoint(map, 16, 16)).toBeNull()
+  })
+
+  it('点贴住唯一水 cell 边角(岸线站姿):瞄向贴身格质心(入水方向),不再 null 后翻错向', () => {
+    // (16,16) 是 cell (1,1) 的左上角:贴身格质心 (24,24) ≠ 查询点 → 采用。
+    // 2026-12-11 修订前此例返回 null(调用方保持行进朝向),站在水线上的
+    // 玩家持竿朝向不朝水——「垂钓锁朝水」在岸线常态位失效。
+    const map = mapWithWater([[1, 1]])
+    expect(waterAimPoint(map, 16, 16)).toEqual({ x: 24, y: 24 })
   })
 
   it('点在水 cell 内但还有别的水 cell:瞄向最近的他 cell 钳制点(点 (8,8) 在 cell (0,0) 内 → 钳到 (16,16))', () => {

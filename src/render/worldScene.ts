@@ -9,6 +9,7 @@ import type { CoreView } from '../core/coreView'
 import type { Facing, LoopPhase, MapId, WaterAreaId } from '../core/types'
 import { BASE_GROUND_GID, waterFillsBounds, type WorldMapData } from '../world/worldMap'
 import { waterAimPoint } from '../world/waterDistance'
+import { bobberLandingPoint } from '../world/bobberLanding'
 import type { WarpHint } from '../world/warpHint'
 import { InteractionPrompt, PassivePrompt } from './interactionPrompt'
 import { chestTrackY } from './fishingChest'
@@ -48,8 +49,6 @@ const FISH_FRAME_PERIOD = 0.2
 const PLAYER_FOOT_OFFSET = 7
 /** 波纹贴片土侧宽度:泡沫带起点距水边的像素数(沿 pondScene) */
 const WAVE_LAND_SIDE = 6
-/** 浮标落点距水边的内缩(像素):抛得再近也不落岸上 */
-const BOBBER_INSET = 8
 /** 浮标渲染侧微调量(贴图 8×12,锚点居中;沿 pondScene) */
 const BOBBER_FX = {
   /** 鱼线系点相对浮标中心的偏移 */
@@ -560,19 +559,16 @@ export class WorldScene {
     this.world.position.set(Math.round(-cam.x + shake.x), Math.round(-cam.y + shake.y))
     this.ui.position.set(shake.x, shake.y)
 
-    // 浮标落点(世界像素;钳在水域内):抛竿点向水域中心,远近由蓄力决定。
-    // 提到阶段切换之前计算——抛竿沿的「朝水朝向」要用同一落点(票 #49)。
-    // 漂位横向偏移(票 #74,spec §4.2):本机玩家固定错开(房主 −8/客人 +8),
-    // 纯渲染层偏移,单人 0 = 既有渲染逐位不变。
-    const wr = this.map.waterRectPx
+    // 浮标落点(世界像素;恒在水内):抛点 → 最近水边方向入水,纵深由蓄力
+    // 决定(2026-12-11 修复,水边即钓点后的落点几何;几何单源 bobberLanding,
+    // 远端客人浮标同缝)。提到阶段切换之前计算——抛竿沿的「朝水朝向」要用
+    // 同一落点(票 #49)。漂位横向偏移(票 #74,spec §4.2):本机玩家固定错开
+    // (房主 −8/客人 +8),纯渲染层偏移,单人 0 = 既有渲染逐位不变。
     const ox = core.castX
     const oy = core.castY
-    const cx = wr.x + wr.width / 2
-    const cy = wr.y + wr.height / 2
-    const k = 0.3 + 0.5 * core.bobberDist
-    const tx =
-      Math.max(wr.x + BOBBER_INSET, Math.min(wr.x + wr.width - BOBBER_INSET, ox + (cx - ox) * k)) + this.ownBobberOffset
-    const ty = Math.max(wr.y + BOBBER_INSET, Math.min(wr.y + wr.height - BOBBER_INSET, oy + (cy - oy) * k))
+    const landing = bobberLandingPoint(this.map, core.castX, core.castY, core.bobberDist)
+    const tx = landing.x + this.ownBobberOffset
+    const ty = landing.y
 
     // 阶段切换检测(渲染侧动画计时)+ juice 触发沿(票 #43):shake 仅
     // 咬钩/捕获两边沿(screenShake.shakeTrigger 单源钉死),水花只随捕获沿
@@ -683,17 +679,12 @@ export class WorldScene {
     this.ripples.clear()
     if (remote) {
       const rv = remote.view
-      // 远端浮标落点(世界像素;同款水域钳制 + 该玩家的横向错开偏移)
-      const rwr = this.map.waterRectPx
+      // 远端浮标落点(世界像素;与本机同缝 bobberLanding + 该玩家的横向错开偏移)
       const rox = rv.castX
       const roy = rv.castY
-      const rcx = rwr.x + rwr.width / 2
-      const rcy = rwr.y + rwr.height / 2
-      const rk = 0.3 + 0.5 * rv.bobberDist
-      const rtx =
-        Math.max(rwr.x + BOBBER_INSET, Math.min(rwr.x + rwr.width - BOBBER_INSET, rox + (rcx - rox) * rk)) +
-        remote.bobberOffset
-      const rty = Math.max(rwr.y + BOBBER_INSET, Math.min(rwr.y + rwr.height - BOBBER_INSET, roy + (rcy - roy) * rk))
+      const rlanding = bobberLandingPoint(this.map, rv.castX, rv.castY, rv.bobberDist)
+      const rtx = rlanding.x + remote.bobberOffset
+      const rty = rlanding.y
 
       // 阶段切换沿(远端独立的动画计时,与本人同款):waiting→抛竿飞行归零、
       // bite→「!」脉冲归零、charging→朝最近水面、waiting→朝浮标落点、idle→释放
