@@ -454,7 +454,9 @@ describe('持竿姿态接线(票 #49:垂钓锁朝水朝向 + 抛竿前倾,接缝
     const sceneRoot = world()
     const core = fakeCore('charging')
     const c = pondCenter()
-    core.px = c.x - 40 // 池西侧 → 朝水 = 朝右
+    // 2026-12-11 落点几何修订:站位从「池内 40px」改到真实西岸(塘西缘外 8px)
+    // ——玩家不可能站在水格里(水域 = blocked),旧位只因旧朝心插值才成立
+    core.px = village.waterRectPx.x - 8 // 西岸线上 → 朝水 = 朝右
     core.py = c.y
     core.facing = 'left'
     core.castX = core.px

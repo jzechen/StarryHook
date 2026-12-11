@@ -38,6 +38,15 @@ export interface BgmPlayer {
 /** 播放器主音量(事件音与环境声共用一档兜底;响度档见 public/sfx/README.md) */
 const MASTER_VOLUME = 0.6
 
+/**
+ * 环境声通道音量(2026-12-11 实机反馈调低):贴水满档 1.0 × 主音量 0.6 下,
+ * 水声峰值 ≈ -18 dB,压过 BGM 铺底稳态(≈ -21 dB)——河谷图 63% 可达区都在
+ * 有声范围内,水声近乎常响,「河谷/湖畔没有背景音」实为被水声掩蔽;且白噪
+ * 型流水素材长时间满档偏吵。降到 0.45 档:贴水仍可闻,水边 BGM 高出约 6 dB,
+ * 玩法音效(峰值 -5~-13 dB)依旧最响。素材自身响度档见 public/sfx/README.md。
+ */
+const AMBIENT_VOLUME = 0.45
+
 /** 播放器内单条常驻循环(元素 + 当前 id) */
 interface LoopSlot {
   audio: HTMLAudioElement | null
@@ -45,7 +54,7 @@ interface LoopSlot {
 }
 
 /** 槽内换装:id 变了 → 停旧起新;同 id → 只校音量;供给为空/0 音量 → 显式停 */
-function setLoopSlot(slot: LoopSlot, id: SfxId | null, level: number): void {
+function setLoopSlot(slot: LoopSlot, id: SfxId | null, level: number, channelVolume = MASTER_VOLUME): void {
   const next = id && level > 0 ? id : null
   if (!next) {
     slot.audio?.pause()
@@ -60,7 +69,7 @@ function setLoopSlot(slot: LoopSlot, id: SfxId | null, level: number): void {
     slot.audio.preload = 'auto'
     slot.id = next
   }
-  slot.audio.volume = Math.max(0, Math.min(1, MASTER_VOLUME * level))
+  slot.audio.volume = Math.max(0, Math.min(1, channelVolume * level))
   // 循环中只调音量;被暂停过(如中途静音)才重新起播
   if (slot.audio.paused) void slot.audio.play().catch(() => {})
 }
@@ -93,7 +102,7 @@ export class AudioSfxPlayer implements SfxPlayer, AmbientLoopPlayer, BgmPlayer {
   }
 
   setAmbient(id: SfxId | null, level: number): void {
-    setLoopSlot(this.ambientSlot, id, level)
+    setLoopSlot(this.ambientSlot, id, level, AMBIENT_VOLUME)
   }
 
   setBgm(outgoing: BgmTrack | null, incoming: BgmTrack | null): void {

@@ -13,10 +13,17 @@
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:background">@null</item>
+        <!-- 窗口底色 = 游戏场景底(index.html html/body #2c3b2a 同值):WebView
+             落位/系统 inset 短暂露出的窗口面不再泛白,与画布信箱底同色 -->
+        <item name="android:windowBackground">#2C3B2A</item>
+        <item name="android:statusBarColor">#2C3B2A</item>
+        <item name="android:navigationBarColor">#2C3B2A</item>
     </style>
 
 
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="android:background">@drawable/splash</item>
+        <!-- 启动图落定后切主主题(窗口底色/系统栏色随 AppTheme.NoActionBar 生效) -->
+        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
     </style>
 </resources>

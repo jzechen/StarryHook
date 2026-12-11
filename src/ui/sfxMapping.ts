@@ -80,6 +80,12 @@ export function bgmForScene(mapId: MapId): SfxId {
  * 事件,其余沿(idle/charging/minigame)与同相位稳态返回 null。边沿**源**由
  * 组合根决定:单人/房主 = 本机核心相位,客人会话中 = 镜像竿相(本地核心恒
  * idle,不切源客人自己钓鱼全程无声)。
+ *
+ * waiting → minigame 直跳沿(2026-12-11 修复)同样出 bite 音:核心 startBite
+ * 在「按下仍在输入缓冲内 / 按住起竿」时跳过 bite 相位直入小游戏(预判不吃亏
+ * 的既有口径),该沿若无声,这两种高频操作(移动端等待期点按尤甚)的咬钩就
+ * 全程无提示。minigame 只能从 bite 或 waiting 进入,前者已在 waiting → bite
+ * 沿响过,按前相位区分即无重复。
  */
 export function phaseEdgeSfx(prev: LoopPhase, curr: LoopPhase): SfxEvent | null {
   if (curr === prev) return null
@@ -88,6 +94,8 @@ export function phaseEdgeSfx(prev: LoopPhase, curr: LoopPhase): SfxEvent | null 
       return 'cast-splash'
     case 'bite':
       return 'bite'
+    case 'minigame':
+      return prev === 'waiting' ? 'bite' : null
     case 'caught':
       return 'catch'
     case 'escaped':

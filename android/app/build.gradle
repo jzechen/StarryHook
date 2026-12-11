@@ -16,8 +16,25 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // 稳定签名(2026-12-11 实机缺陷修复):签名不稳定 = 覆盖安装必失败 →
+    // 用户被迫卸载重装 → WebView localStorage(背包/金币/等级/图鉴)全部丢失。
+    // CI 临时 runner 每次现生成的 debug keystore 每个版本都不同,是根因;
+    // 库内提交专用 keystore(口令随库,见 android/KEYSTORE.md)让所有构建
+    // (本地/CI,debug/release)签名恒定,覆盖安装得以保留用户数据。
+    signingConfigs {
+        starryhook {
+            storeFile rootProject.file('starryhook.keystore')
+            storePassword 'starryhook-sign'
+            keyAlias 'starryhook'
+            keyPassword 'starryhook-sign'
+        }
+    }
     buildTypes {
+        debug {
+            signingConfig signingConfigs.starryhook
+        }
         release {
+            signingConfig signingConfigs.starryhook
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
