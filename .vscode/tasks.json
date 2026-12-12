@@ -123,6 +123,13 @@
       "detail": "安卓 live-reload 开发回路:模拟器需已启动。与 scripts/android.sh 同口径,但该脚本是 mac 专用路径,故此处内联 Windows 版:后台 vite(127.0.0.1:4175 strict)+ adb reverse 隧道 + cap run -l(Ctrl+C 全部收摊)",
       "type": "shell",
       "command": "sh -c 'pnpm exec vite --host 127.0.0.1 --port 4175 --strictPort --clearScreen false & VITE_PID=$!; cleanup() { kill $VITE_PID 2>/dev/null; adb reverse --remove tcp:4175 2>/dev/null; }; trap cleanup EXIT INT TERM; adb reverse tcp:4175 tcp:4175; pnpm exec cap run android -l --host localhost --port 4175 --forwardPorts 4175:4175 --target-name \"Medium_Phone_API_36.1\"'",
+      // gradle 必须用 Studio JBR 21:系统 JDK 25 跑 Gradle 8.14.3 编译 build script
+      // 直接挂「Unsupported class file major version 69」;mac 端同理钉 JBR(android.sh)
+      "options": {
+        "env": {
+          "JAVA_HOME": "D:\\Program Files\\Android\\Android Studio\\jbr"
+        }
+      },
       "isBackground": true,
       "problemMatcher": {
         "owner": "cap-run",
@@ -146,9 +153,14 @@
     },
     {
       "label": "android: build (Windows 版)",
-      "detail": "三拍出包:pnpm build → cap sync → gradlew assembleDebug(本机 JDK 25 已实测可带 Gradle 8.14.3,无需钉 JBR)",
+      "detail": "三拍出包:pnpm build → cap sync → gradlew assembleDebug;JAVA_HOME 钉 Studio JBR 21(JDK 25 跑不动 Gradle 8.14.3,mac 端同钉)",
       "type": "shell",
       "command": "sh -c 'pnpm build && pnpm exec cap sync android && android/gradlew -p android assembleDebug'",
+      "options": {
+        "env": {
+          "JAVA_HOME": "D:\\Program Files\\Android\\Android Studio\\jbr"
+        }
+      },
       "problemMatcher": ["$tsc"],
       "presentation": {
         "reveal": "always",
