@@ -1,0 +1,2 @@
+# F5 调试用的 Chrome 独立 profile(localStorage 存档),不进 git
+chrome-debug-profile/

@@ -1,0 +1,129 @@
+{
+  "version": "2.0.0",
+  // 本地运行/调试任务。一键启动走 F5(launch.json,会先自动跑下面的 dev: web)
+  "tasks": [
+    {
+      "label": "dev: web (vite :5173)",
+      "detail": "网页版 dev 服务;F5 调试会自动先启动它(--strictPort 防端口漂移)",
+      "type": "shell",
+      "command": "pnpm exec vite --strictPort --clearScreen false",
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "vite",
+        "pattern": {
+          "regexp": "^.+$",
+          "file": 1,
+          "location": 2,
+          "message": 3
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "^\\s*VITE v",
+          "endsPattern": "^\\s*Local:"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "dev: desktop (tauri)",
+      "detail": "桌面壳热启动(pnpm exec tauri dev,自带 :4175 vite;首次要编译 Rust,耗时属预期)",
+      "type": "shell",
+      "command": "pnpm exec tauri dev",
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "tauri",
+        "pattern": {
+          "regexp": "^.+$",
+          "file": 1,
+          "location": 2,
+          "message": 3
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "^.",
+          "endsPattern": "^\\s*Local:"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "stop: 清理 dev 端口 (5173/4175)",
+      "detail": "杀掉残留的 vite 监听进程(占端口是 dev 服务服务旧代码的头号干扰源)",
+      "type": "shell",
+      "command": "powershell -NoProfile -Command 'Get-NetTCPConnection -LocalPort 5173,4175 -State Listen -ErrorAction SilentlyContinue | Select-Object -Unique -ExpandProperty OwningProcess | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }'",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "check: typecheck",
+      "detail": "tsc --noEmit 全量类型检查",
+      "type": "shell",
+      "command": "pnpm typecheck",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": ["$tsc"]
+    },
+    {
+      "label": "test: 一次性跑全部 (vitest run)",
+      "type": "shell",
+      "command": "pnpm test",
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "test: watch (vitest)",
+      "detail": "watch 模式,终端里按 a 重跑全部 / q 退出",
+      "type": "shell",
+      "command": "pnpm test:watch",
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "vitest-watch",
+        "pattern": {
+          "regexp": "^.+$",
+          "file": 1,
+          "location": 2,
+          "message": 3
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "^.",
+          "endsPattern": "Watching for file changes"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "build: web release (tsc + vite build)",
+      "type": "shell",
+      "command": "pnpm build",
+      "problemMatcher": ["$tsc"]
+    },
+    {
+      "label": "setup: pnpm install",
+      "detail": "新 clone 先跑一次装依赖(本仓库当前 node_modules 缺失,dev/test 前需先跑这个)",
+      "type": "shell",
+      "command": "pnpm install",
+      "problemMatcher": []
+    }
+  ]
+}

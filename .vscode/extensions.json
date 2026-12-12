@@ -1,0 +1,13 @@
+{
+  // 运行/调试本项目所需(Chrome/JS 调试走 VS Code 内置 js-debug,无需扩展)
+  "recommendations": [
+    // Tauri 桌面壳(src-tauri)的 Rust 语言支持
+    "rust-lang.rust-analyzer",
+    // launch.json「Tauri: 附加 Rust 调试」的 cppvsdbg 调试器依赖
+    "ms-vscode.cpptools",
+    // vitest 测试面板(项目 60+ *.test.ts)
+    "vitest.explorer",
+    // src-tauri/Cargo.toml 编辑支持
+    "tamasfe.even-better-toml"
+  ]
+}
