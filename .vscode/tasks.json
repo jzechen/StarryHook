@@ -120,11 +120,11 @@
     },
     {
       "label": "android: hot (Windows 版)",
-      "detail": "安卓 live-reload 开发回路:后台 vite(127.0.0.1:4175 strict)+ adb reverse 隧道 + cap run -l(Ctrl+C 全部收摊)。部署目标动态取在线设备 serial(--target id 匹配),模拟器/真机通吃,不钉 AVD 名;开头 unset NoDefaultCurrentDirectoryInExePath(加固终端里 cmd 不从 cwd 解析 gradlew.bat,会导致 cap 内部 gradle 步骤炸)",
+      "detail": "安卓 live-reload 开发回路:后台 vite(127.0.0.1:4175 strict)+ adb reverse 隧道 + cap run -l(Ctrl+C 全部收摊)。部署目标动态取在线设备 serial(--target id 匹配),模拟器/真机通吃,不钉 AVD 名;开头 unset NoDefaultCurrentDirectoryInExePath(加固终端里 cmd 不从 cwd 解析 gradlew.bat,会导致 cap 内部 gradle 步骤炸)+ 清残留 4175(任务被硬杀时 trap 不执行,孤儿 vite 会让 strictPort 拒启)",
       "type": "shell",
       "dependsOn": "android: 确保模拟器在线",
       "dependsOrder": "sequence",
-      "command": "sh -c 'unset NoDefaultCurrentDirectoryInExePath; pnpm exec vite --host 127.0.0.1 --port 4175 --strictPort --clearScreen false & VITE_PID=$!; cleanup() { kill $VITE_PID 2>/dev/null; adb reverse --remove tcp:4175 2>/dev/null; }; trap cleanup EXIT INT TERM; adb reverse tcp:4175 tcp:4175; SERIAL=$(adb devices | grep \"device$\" | head -1 | cut -f1); [ -n \"$SERIAL\" ] || { echo \"no device online\" >&2; exit 1; }; echo \"cap target: $SERIAL\"; pnpm exec cap run android -l --host localhost --port 4175 --forwardPorts 4175:4175 --target \"$SERIAL\"'",
+      "command": "sh -c 'unset NoDefaultCurrentDirectoryInExePath; powershell -NoProfile -Command \"Get-NetTCPConnection -LocalPort 4175 -State Listen -ErrorAction SilentlyContinue | Select-Object -Unique -ExpandProperty OwningProcess | ForEach-Object { Stop-Process -Id \\$_ -Force -ErrorAction SilentlyContinue }\"; adb reverse --remove tcp:4175 2>/dev/null; pnpm exec vite --host 127.0.0.1 --port 4175 --strictPort --clearScreen false & VITE_PID=$!; cleanup() { kill $VITE_PID 2>/dev/null; adb reverse --remove tcp:4175 2>/dev/null; }; trap cleanup EXIT INT TERM; adb reverse tcp:4175 tcp:4175; SERIAL=$(adb devices | grep \"device$\" | head -1 | cut -f1); [ -n \"$SERIAL\" ] || { echo \"no device online\" >&2; exit 1; }; echo \"cap target: $SERIAL\"; pnpm exec cap run android -l --host localhost --port 4175 --forwardPorts 4175:4175 --target \"$SERIAL\"'",
       // gradle 必须用 Studio JBR 21:系统 JDK 25 跑 Gradle 8.14.3 编译 build script
       // 直接挂「Unsupported class file major version 69」;mac 端同理钉 JBR(android.sh)
       "options": {
