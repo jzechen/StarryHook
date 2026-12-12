@@ -1,6 +1,9 @@
 {
   "version": "0.2.0",
   // 一键启动:选第一条配置按 F5,自动起 dev 服务 → 等就绪 → 弹 Chrome 带断点调试
+  // Android:先跑任务「android: install」拉起 app,再 F5 选 WebView 附加配置
+  // iOS:本仓库无 VS Code 调试配置(仅 macOS 可跑;模拟器内页面用 Safari 开发
+  //      菜单远程检查),构建/热启动任务见 tasks.json 的 ios: 系列
   "configurations": [
     {
       "name": "▶ Web: 一键启动 + Chrome 调试",
@@ -12,6 +15,18 @@
       // 独立 profile:不碰日常 Chrome;localStorage 存档跨调试会话保留
       "userDataDir": "${workspaceFolder}/.vscode/chrome-debug-profile",
       "skipFiles": ["<node_internals>/**"]
+    },
+    {
+      "name": "🤖 Android: 附加 WebView 调试 (:9222)",
+      "type": "chrome",
+      "request": "attach",
+      "port": 9222,
+      "webRoot": "${workspaceFolder}",
+      "preLaunchTask": "android: webview 端口转发 (:9222)",
+      "skipFiles": ["<node_internals>/**"]
+      // 前提:模拟器已启动且 app 已在运行(debug 构建才开 WebView 调试,Capacitor
+      // debug 包默认开启;没有就先跑任务 android: install)。断点打在 src/**/*.ts,
+      // 壳层原生侧看 android: logcat 任务
     },
     {
       "name": "▶ Web: 调试已开的 Chrome (:9222)",
