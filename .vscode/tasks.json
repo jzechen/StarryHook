@@ -1,0 +1,249 @@
+{
+  "version": "2.0.0",
+  // 本地运行/调试任务。一键启动走 F5(launch.json,会先自动跑下面的 dev: web)
+  "tasks": [
+    {
+      "label": "dev: web (vite :5173)",
+      "detail": "网页版 dev 服务;F5 调试会自动先启动它(--strictPort 防端口漂移)",
+      "type": "shell",
+      "command": "pnpm exec vite --strictPort --clearScreen false",
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "vite",
+        "pattern": {
+          "regexp": "^.+$",
+          "file": 1,
+          "location": 2,
+          "message": 3
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "^\\s*VITE v",
+          "endsPattern": "^\\s*Local:"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "dev: desktop (tauri)",
+      "detail": "桌面壳热启动(pnpm exec tauri dev,自带 :4175 vite;首次要编译 Rust,耗时属预期)",
+      "type": "shell",
+      "command": "pnpm exec tauri dev",
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "tauri",
+        "pattern": {
+          "regexp": "^.+$",
+          "file": 1,
+          "location": 2,
+          "message": 3
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "^.",
+          "endsPattern": "^\\s*Local:"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "stop: 清理 dev 端口 (5173/4175)",
+      "detail": "杀掉残留的 vite 监听进程(占端口是 dev 服务服务旧代码的头号干扰源)",
+      "type": "shell",
+      "command": "powershell -NoProfile -Command 'Get-NetTCPConnection -LocalPort 5173,4175 -State Listen -ErrorAction SilentlyContinue | Select-Object -Unique -ExpandProperty OwningProcess | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }'",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "check: typecheck",
+      "detail": "tsc --noEmit 全量类型检查",
+      "type": "shell",
+      "command": "pnpm typecheck",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": ["$tsc"]
+    },
+    {
+      "label": "test: 一次性跑全部 (vitest run)",
+      "type": "shell",
+      "command": "pnpm test",
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "test: watch (vitest)",
+      "detail": "watch 模式,终端里按 a 重跑全部 / q 退出",
+      "type": "shell",
+      "command": "pnpm test:watch",
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "vitest-watch",
+        "pattern": {
+          "regexp": "^.+$",
+          "file": 1,
+          "location": 2,
+          "message": 3
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "^.",
+          "endsPattern": "Watching for file changes"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "build: web release (tsc + vite build)",
+      "type": "shell",
+      "command": "pnpm build",
+      "problemMatcher": ["$tsc"]
+    },
+    {
+      "label": "android: hot (Windows 版)",
+      "detail": "安卓 live-reload 开发回路:后台 vite(127.0.0.1:4175 strict)+ adb reverse 隧道 + cap run -l(Ctrl+C 全部收摊)。部署目标动态取在线设备 serial(--target id 匹配),模拟器/真机通吃,不钉 AVD 名;开头 unset NoDefaultCurrentDirectoryInExePath(加固终端里 cmd 不从 cwd 解析 gradlew.bat,会导致 cap 内部 gradle 步骤炸)+ 清残留 4175(任务被硬杀时 trap 不执行,孤儿 vite 会让 strictPort 拒启)",
+      "type": "shell",
+      "dependsOn": "android: 确保模拟器在线",
+      "dependsOrder": "sequence",
+      "command": "sh -c 'unset NoDefaultCurrentDirectoryInExePath; powershell -NoProfile -Command \"Get-NetTCPConnection -LocalPort 4175 -State Listen -ErrorAction SilentlyContinue | Select-Object -Unique -ExpandProperty OwningProcess | ForEach-Object { Stop-Process -Id \\$_ -Force -ErrorAction SilentlyContinue }\"; adb reverse --remove tcp:4175 2>/dev/null; pnpm exec vite --host 127.0.0.1 --port 4175 --strictPort --clearScreen false & VITE_PID=$!; cleanup() { kill $VITE_PID 2>/dev/null; adb reverse --remove tcp:4175 2>/dev/null; }; trap cleanup EXIT INT TERM; adb reverse tcp:4175 tcp:4175; SERIAL=$(adb devices | grep \"device$\" | head -1 | cut -f1); [ -n \"$SERIAL\" ] || { echo \"no device online\" >&2; exit 1; }; echo \"cap target: $SERIAL\"; pnpm exec cap run android -l --host localhost --port 4175 --forwardPorts 4175:4175 --target \"$SERIAL\"'",
+      // gradle 必须用 Studio JBR 21:系统 JDK 25 跑 Gradle 8.14.3 编译 build script
+      // 直接挂「Unsupported class file major version 69」;mac 端同理钉 JBR(android.sh)
+      "options": {
+        "env": {
+          "JAVA_HOME": "D:\\Program Files\\Android\\Android Studio\\jbr"
+        }
+      },
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "cap-run",
+        "pattern": {
+          "regexp": "^.+$",
+          "file": 1,
+          "location": 2,
+          "message": 3
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "^.",
+          "endsPattern": "^\\s*Local:"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "android: build (Windows 版)",
+      "detail": "三拍出包:pnpm build → cap sync → gradlew assembleDebug;JAVA_HOME 钉 Studio JBR 21(JDK 25 跑不动 Gradle 8.14.3,mac 端同钉)",
+      "type": "shell",
+      "command": "sh -c 'pnpm build && pnpm exec cap sync android && android/gradlew -p android assembleDebug'",
+      "options": {
+        "env": {
+          "JAVA_HOME": "D:\\Program Files\\Android\\Android Studio\\jbr"
+        }
+      },
+      "problemMatcher": ["$tsc"],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "android: 确保模拟器在线",
+      "detail": "守门任务:已有在线设备则秒过;否则从 -list-avds 动态选 AVD(优先名字含 medium 的,否则第一个)后台拉起,等 sys.boot_completed。不钉设备名,多端 AVD 命名不同也不受影响",
+      "type": "shell",
+      "command": "sh -c 'if [ \"$(adb devices | grep -c \"device$\")\" -gt 0 ]; then echo \"device already online, skip\"; exit 0; fi; EMU=\"$ANDROID_HOME/emulator/emulator.exe\"; [ -x \"$EMU\" ] || EMU=emulator; AVD=$(\"$EMU\" -list-avds 2>/dev/null | grep -i medium | head -1); [ -n \"$AVD\" ] || AVD=$(\"$EMU\" -list-avds 2>/dev/null | head -1); [ -n \"$AVD\" ] || { echo \"no AVD found: 先在 Android Studio 里建一个模拟器\" >&2; exit 1; }; echo \"booting AVD $AVD ...\"; nohup \"$EMU\" -avd \"$AVD\" >/dev/null 2>&1 & adb wait-for-device; until [ \"$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d \"\\r\")\" = \"1\" ]; do sleep 2; done; echo \"boot completed: $AVD\"'",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "android: install (Windows 版)",
+      "detail": "快装启动:装 debug APK 并拉起(需先跑 android: build;无设备时自动先拉模拟器)",
+      "type": "shell",
+      "dependsOn": "android: 确保模拟器在线",
+      "dependsOrder": "sequence",
+      "command": "sh -c 'adb install -r android/app/build/outputs/apk/debug/app-debug.apk && adb shell am start -n com.starryhook.game/.MainActivity'",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "android: webview 端口转发 (:9222)",
+      "detail": "为 F5「附加 WebView 调试」铺路:adb forward 到 WebView devtools socket(app 需已在运行;debug 构建才开 WebView 调试)",
+      "type": "shell",
+      "command": "sh -c 'PID=$(adb shell pidof com.starryhook.game | tr -d \"\\r\"); [ -n \"$PID\" ] || { echo \"app 未在运行:先跑 android: install 或手动打开\" >&2; exit 1; }; adb forward tcp:9222 localabstract:webview_devtools_remote_$PID && echo \"tcp:9222 -> webview pid=$PID\"'",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "android: logcat",
+      "detail": "只看本 app 进程的原生日志(Capacitor/Chromium;壳层排障用)",
+      "type": "shell",
+      "command": "sh -c 'PID=$(adb shell pidof com.starryhook.game | tr -d \"\\r\"); [ -n \"$PID\" ] || { echo \"app 未在运行\" >&2; exit 1; }; adb logcat --pid=$PID -v brief'",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "ios: build (需 macOS)",
+      "detail": "三拍出包:xcodebuild 模拟器 .app —— 仅 macOS + Xcode 可跑,本 Windows 机不可用(配置随仓库同步给 mac 端)",
+      "type": "shell",
+      "command": "pnpm ios:build",
+      "problemMatcher": []
+    },
+    {
+      "label": "ios: hot (需 macOS)",
+      "detail": "iOS 模拟器 live-reload —— 仅 macOS + Xcode 可跑,本 Windows 机不可用",
+      "type": "shell",
+      "command": "pnpm ios:hot",
+      "problemMatcher": []
+    },
+    {
+      "label": "ios: install (需 macOS)",
+      "detail": "快装启动已构建 .app 到模拟器 —— 仅 macOS 可跑,本 Windows 机不可用",
+      "type": "shell",
+      "command": "pnpm ios:install",
+      "problemMatcher": []
+    },
+    {
+      "label": "setup: pnpm install",
+      "detail": "新 clone 先跑一次装依赖(本仓库当前 node_modules 缺失,dev/test 前需先跑这个)",
+      "type": "shell",
+      "command": "pnpm install",
+      "problemMatcher": []
+    }
+  ]
+}
